@@ -28,7 +28,7 @@ const PasswordResetModal = ({ open, onClose }: { open: boolean; onClose: () => v
     } catch (err) {
       console.error(err)
       toast.error(vaultErrorMessage(err, t))
-      if (vault.fileBackend && !(await vault.isUnlocked().catch(() => false))) {
+      if (!(await vault.isUnlocked().catch(() => false))) {
         onClose()
         navigate('/unlock')
       }
@@ -45,20 +45,16 @@ const PasswordResetModal = ({ open, onClose }: { open: boolean; onClose: () => v
         if (!busy) onClose()
       }}
     >
-      {vault.fileBackend && (
-        <>
-          <TextField
-            type="password"
-            label={t('modals.currentPassword')}
-            variant="filled"
-            size="small"
-            value={currentPassword}
-            onChange={(event) => setCurrentPassword(event.target.value)}
-            fullWidth
-            margin="normal"
-          />
-        </>
-      )}
+      <TextField
+        type="password"
+        label={t('modals.currentPassword')}
+        variant="filled"
+        size="small"
+        value={currentPassword}
+        onChange={(event) => setCurrentPassword(event.target.value)}
+        fullWidth
+        margin="normal"
+      />
       <Buttons>
         <Button disabled={busy} onClick={onClose}>
           {t('modals.cancel')}

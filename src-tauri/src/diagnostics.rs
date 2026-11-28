@@ -66,6 +66,9 @@ fn valid_code(code: &str) -> bool {
       | "vaultIo"
       | "vaultLegacyCorrupt"
       | "vaultLegacyUnsupported"
+      | "vaultLegacyUpgradeRequired"
+      | "vaultLegacyRecoveryRequired"
+      | "vaultLegacyExportRequired"
       | "vaultMissing"
       | "vaultNeedsPreparation"
       | "vaultPendingUnlock"
@@ -291,6 +294,21 @@ mod tests {
       .unwrap()
       .contains("pubky.delete.error syncRemoteDeleteIncomplete"));
     assert!(!diagnostics.export().unwrap().contains("/private/path"));
+  }
+
+  #[test]
+  fn preserves_pre_upgrade_vault_errors_when_the_log_is_rewritten() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(LOG_NAME);
+    let old_entries =
+      "1 vault.init.error vaultLegacyCorrupt\n2 vault.init.error vaultLegacyUnsupported\n";
+    fs::write(&path, old_entries).unwrap();
+    let diagnostics = Diagnostics::new(directory.path()).unwrap();
+    assert!(diagnostics.export().unwrap().contains(old_entries));
+    diagnostics
+      .record("vault.init.error", Some("vaultLegacyUpgradeRequired"))
+      .unwrap();
+    assert!(fs::read_to_string(path).unwrap().starts_with(old_entries));
   }
 
   #[test]

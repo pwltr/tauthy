@@ -1,4 +1,6 @@
 use super::*;
+
+const RETIRED: &str = "vault.stronghold.retired";
 use crate::vault_transaction::changes::ROLLBACK;
 
 fn setup(path: &Path, password: Option<&str>, keys: &mut Keys) -> Vault {
@@ -6,7 +8,7 @@ fn setup(path: &Path, password: Option<&str>, keys: &mut Keys) -> Vault {
   let mut hook = no_failure;
   let mut coordinator = Coordinator::new(path, keys, &mut hook).with_test_kdf();
   coordinator.begin_create(&vault).unwrap();
-  coordinator.resume(password, &mut source).unwrap();
+  coordinator.resume(password).unwrap();
   vault
 }
 
@@ -225,7 +227,7 @@ fn deletion_recovers_every_checkpoint_without_touching_exports_or_sync() {
     let fresh = Vault::create_for_tests(records(), None).unwrap();
     let mut c = Coordinator::new(path, &mut keys, &mut hook).with_test_kdf();
     c.begin_create(&fresh).unwrap();
-    c.resume(None, &mut source).unwrap();
+    c.resume(None).unwrap();
   }
 }
 
@@ -520,7 +522,7 @@ fn production_password_rotation_uses_fixed_argon2_parameters() {
   let mut hook = no_failure;
   let mut c = Coordinator::new(directory.path(), &mut keys, &mut hook);
   c.begin_create(&old).unwrap();
-  c.resume(Some("old"), &mut source).unwrap();
+  c.resume(Some("old")).unwrap();
   c.begin_rotation(&old, &new).unwrap();
   let opened = c.resume_change(Some("old"), Some("new")).unwrap();
   assert_completed(directory.path(), &opened);
@@ -578,7 +580,7 @@ fn interrupted_foreign_replacement_needs_explicit_content_resubmission() {
 fn deleted_tombstone_creation_refuses_restored_local_artifacts() {
   for name in crate::vault_transaction::changes::LOCAL_ARTIFACTS
     .iter()
-    .chain(crate::vault_fs::MIGRATION_COPY_FILES.iter())
+    .chain(crate::vault_metadata::PREVIOUS_VAULT_FILES.iter())
   {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

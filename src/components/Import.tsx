@@ -14,7 +14,6 @@ import ListSection from '~/components/ListSection'
 import ListItem from '~/components/ListItem'
 import ImportModal from '~/components/modals/Import'
 import ExportPasswordModal from '~/components/modals/ExportPassword'
-import { traceImport } from '~/utils/importDiagnostics'
 import { useBackupStatus } from '~/hooks/useBackupStatus'
 import SettingsPage from '~/components/SettingsPage'
 
@@ -119,7 +118,6 @@ const Import = () => {
   }, [location.state, location.pathname, navigate])
 
   const reviewImport = (next: ImportPreview) => {
-    traceImport('reviewNavigation')
     setPreview(next)
     setIsImportModalOpen(false)
     navigate('/import/review')

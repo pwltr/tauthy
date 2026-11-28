@@ -3,10 +3,9 @@ import { vaultErrorCode, vaultErrorMessage } from './vaultErrors'
 import translations from '~/locales'
 
 describe('vault error boundary', () => {
-  it('recognizes structured and old string errors without leaking arbitrary detail', () => {
+  it('recognizes structured errors without leaking arbitrary detail', () => {
     expect(vaultErrorCode({ code: 'vaultAuthenticationFailed' })).toBe('vaultAuthenticationFailed')
-    expect(vaultErrorCode('Please try another password.')).toBe('vaultAuthenticationFailed')
-    expect(vaultErrorCode(new Error('record not found'))).toBe('vaultRecordMissing')
+    expect(vaultErrorCode(new Error('unclassified error detail'))).toBe('vaultTaskFailed')
     expect(vaultErrorMessage({ code: 'unknown', detail: 'secret' }, (key) => key)).toBe(
       'vaultErrors.generic',
     )

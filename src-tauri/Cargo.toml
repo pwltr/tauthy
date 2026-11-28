@@ -14,13 +14,11 @@ tauri-build = { version = "2.7.1", features = [] }
 
 [dependencies]
 data-encoding = "2.11.1"
-dryoc = { version = "1.0.0", default-features = false, features = ["u64_backend"] }
+dryoc = { version = "2.0.1", default-features = false }
 ring = "0.17.14"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2.12.1", features = ["tray-icon"] }
-iota-crypto = { version = "0.23.2", features = ["blake2b", "pbkdf2", "sha"] }
-iota_stronghold = "2.1.0"
 zeroize = { version = "1.4", features = ["zeroize_derive"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
@@ -28,7 +26,7 @@ tauri-plugin-fs = "2"
 tauri-plugin-os = "2"
 tauri-plugin-process = "2.4.0"
 tauri-plugin-shell = "2"
-tauri-plugin-updater = "2.13.1"
+tauri-plugin-updater = "2.14.1"
 aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
@@ -55,14 +53,8 @@ dbus-secret-service = { version = "4.1.0", default-features = false, features = 
 tauri-plugin-single-instance = "2.5.2"
 
 [features]
-# Default application backend; --no-default-features retains the legacy build
-# for compatibility checks. Filesystem support guards remain in force.
-default = ["file-vault"]
-file-vault = []
-# Disposable packaged migration testing only; never enable in release workflows.
-migration-test = ["file-vault"]
 # Release-mode preview with separate vault and credentials, but no seeded fixture.
-isolated-preview = ["file-vault"]
+isolated-preview = []
 # this feature is used for production builds or when `devPath` points to the filesystem
 # DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]
@@ -70,8 +62,6 @@ custom-protocol = ["tauri/custom-protocol"]
 [dev-dependencies]
 rand = "0.8"
 
-# Stronghold's password derivation crosses several transitive crypto crates and
-# is prohibitively slow when any of them are left unoptimized. Keep Tauthy's own
-# code debuggable while compiling dependencies at release speed.
+# Keep cryptographic operations fast in development builds.
 [profile.dev.package."*"]
 opt-level = 3

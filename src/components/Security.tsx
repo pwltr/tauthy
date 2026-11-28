@@ -15,7 +15,6 @@ import ListSection from '~/components/ListSection'
 import ListSubheader from '~/components/ListSubheader'
 import ListItem from '~/components/ListItem'
 import SettingsPage from '~/components/SettingsPage'
-import { vault } from '~/utils/storage'
 import { useNavigate } from 'react-router-dom'
 
 const Security = () => {
@@ -81,16 +80,14 @@ const Security = () => {
 
           <ListSection>
             <ListSubheader sx={{ color: 'error.main' }}>{t('security.dangerZone')}</ListSubheader>
-            {vault.fileBackend && (
-              <ListItem disablePadding>
-                <ListItemButton onClick={() => navigate('/vault-recovery')}>
-                  <ListItemText
-                    primary={t('vaultUi.replaceTitle')}
-                    secondary={t('vaultUi.replaceWarning')}
-                  />
-                </ListItemButton>
-              </ListItem>
-            )}
+            <ListItem disablePadding>
+              <ListItemButton onClick={() => navigate('/vault-recovery')}>
+                <ListItemText
+                  primary={t('vaultUi.replaceTitle')}
+                  secondary={t('vaultUi.replaceWarning')}
+                />
+              </ListItemButton>
+            </ListItem>
             <ListItem disablePadding onClick={() => setOpenResetModal(true)}>
               <ListItemButton>
                 <ListItemText

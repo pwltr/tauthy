@@ -12,7 +12,7 @@ let backgroundError: unknown
 let notifiedError: string | undefined
 let backgroundSyncInFlight = false
 let backgroundSyncPending = false
-// A successful no-op check should update the UI, not the Stronghold snapshot.
+// A successful no-op check should update the UI, not the local vault.
 let lastSuccessfulCheckAt: number | undefined
 
 export type SyncStatus = {
