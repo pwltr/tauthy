@@ -79,7 +79,6 @@ jobs:
 
   rust:
     runs-on: ubuntu-22.04
-    # Cold runners compile both vault configurations before the dependency audit.
     timeout-minutes: 35
     permissions:
       contents: read
