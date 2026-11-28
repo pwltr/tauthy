@@ -160,9 +160,13 @@ a:focus-visible {
     radial-gradient(ellipse at 60% 0%, var(--panel-highlight), var(--panel) 75%);
 }
 
+.screenshot-stage picture {
+  width: min(100%, clamp(15.875rem, 28vw, 19rem));
+}
+
 .screenshot-stage img {
   display: block;
-  width: min(100%, clamp(15.875rem, 28vw, 19rem));
+  width: 100%;
   height: auto;
   filter: drop-shadow(0 18px 17px rgb(19 25 54 / 32%));
 }
@@ -230,7 +234,7 @@ a:focus-visible {
     padding-block: 1.875rem 1.25rem;
   }
 
-  .screenshot-stage img {
+  .screenshot-stage picture {
     width: min(83%, 14rem);
   }
 

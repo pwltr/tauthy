@@ -30,8 +30,11 @@
           <p class="platforms">Windows · macOS · Linux</p>
         </div>
         <figure class="screenshot-stage">
-          <img src="assets/tauthy-dark.webp" width="768" height="1268"
-            alt="Tauthy in dark mode, showing two-factor codes for demo accounts">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="assets/tauthy-dark.webp">
+            <img src="assets/tauthy-light.webp" width="768" height="1268"
+              alt="Tauthy showing two-factor codes for demo accounts">
+          </picture>
         </figure>
       </section>
 
