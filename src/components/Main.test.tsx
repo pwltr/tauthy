@@ -5,12 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('~/hooks/useBackupStatus', () => ({ useBackupStatus: () => undefined }))
 
 const vault = vi.hoisted(() => ({
-  fileBackend: false,
   prepare: vi.fn(),
   create: vi.fn(),
-  retryMigration: vi.fn(),
   checkVault: vi.fn(),
-  isUnlocked: vi.fn(),
   lock: vi.fn(),
   reset: vi.fn(),
   unlock: vi.fn(),
@@ -29,6 +26,15 @@ vi.mock('~/hooks/useVaultProtection', () => ({
 vi.mock('~/components/AppBar', () => ({ default: () => <div>Header</div> }))
 vi.mock('~/utils/sync', () => ({ syncInBackground }))
 vi.mock('~/utils/diagnostics', () => ({ recordDiagnostic }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string) =>
+      ({
+        'vaultErrors.io': 'Unable to read the vault.',
+        'vaultErrors.legacyUpgradeRequired': 'Finish the storage upgrade in Tauthy 0.6.0.',
+      })[key] ?? key,
+  }),
+}))
 vi.mock('~/utils', () => ({ prepareImport, exportCodes: vi.fn(), commitPreparedImport: vi.fn() }))
 vi.mock('~/components/Modal', () => ({
   default: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
@@ -72,12 +78,11 @@ describe('vault initialization', () => {
     window.localStorage.setItem('shouldAutoLock', 'false')
 
     idleTimer.onIdle = undefined
-    vault.fileBackend = false
     Object.values(vault).forEach((mock) => {
       if (typeof mock === 'function') mock.mockReset()
     })
     vault.checkVault.mockResolvedValue('[]')
-    vault.isUnlocked.mockResolvedValue(true)
+    vault.prepare.mockResolvedValue({ lifecycle: 'active', status: 'unlocked' })
     vault.lock.mockResolvedValue(undefined)
     vault.reset.mockResolvedValue(undefined)
     vault.unlock.mockResolvedValue(undefined)
@@ -95,57 +100,50 @@ describe('vault initialization', () => {
     expect(vault.checkVault).not.toHaveBeenCalled()
   })
 
-  it.each([false, true])(
-    'retains the import preview across shell navigation (file backend: %s)',
-    async (fileBackend) => {
-      vault.fileBackend = fileBackend
-      vault.prepare.mockResolvedValue({ lifecycle: 'active', status: 'unlocked' })
-      // Real IPC spans event-loop turns; an immediately resolved mock can batch
-      // away the loading render that unmounts the import route.
-      vault.checkVault.mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5))
-        return '[]'
-      })
-      prepareImport.mockResolvedValue({
-        format: 'tauthy',
-        sourceName: 'sample.json',
-        entries: [
-          { uuid: 'sample', name: 'Dropbox', issuer: 'Dropbox', secret: 'JBSWY3DPEHPK3PXP' },
-        ],
-        newCount: 1,
-        duplicateCount: 0,
-        duplicateIndices: [],
-      })
-      render(
-        <MemoryRouter initialEntries={['/import']}>
-          <Routes>
-            <Route path="/" element={<Main />}>
-              <Route path="import" element={<Import />}>
-                <Route path="review" element={<ImportReview />} />
-              </Route>
+  it('retains the import preview across shell navigation', async () => {
+    vault.prepare.mockResolvedValue({ lifecycle: 'active', status: 'unlocked' })
+    // Real IPC spans event-loop turns; an immediately resolved mock can batch
+    // away the loading render that unmounts the import route.
+    vault.checkVault.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      return '[]'
+    })
+    prepareImport.mockResolvedValue({
+      format: 'tauthy',
+      sourceName: 'sample.json',
+      entries: [{ uuid: 'sample', name: 'Dropbox', issuer: 'Dropbox', secret: 'JBSWY3DPEHPK3PXP' }],
+      newCount: 1,
+      duplicateCount: 0,
+      duplicateIndices: [],
+    })
+    render(
+      <MemoryRouter initialEntries={['/import']}>
+        <Routes>
+          <Route path="/" element={<Main />}>
+            <Route path="import" element={<Import />}>
+              <Route path="review" element={<ImportReview />} />
             </Route>
-          </Routes>
-        </MemoryRouter>,
-      )
-      await screen.findByText('import.import')
-      fireEvent.click(screen.getByText('import.import'))
-      fireEvent.click(screen.getByText('Tauthy'))
-      const input = document.querySelector('input[type="file"]') as HTMLInputElement
-      fireEvent.change(input, { target: { files: [new File(['backup'], 'sample.json')] } })
-      expect(await screen.findByText('sample.json')).toBeInTheDocument()
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20))
-      })
-      expect(screen.getAllByText('Dropbox')).toHaveLength(2)
-      expect(screen.getByText('sample.json')).toBeInTheDocument()
-      expect(vault.checkVault).toHaveBeenCalledOnce()
-      if (fileBackend) expect(vault.prepare).toHaveBeenCalledOnce()
-    },
-  )
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText('import.import')
+    fireEvent.click(screen.getByText('import.import'))
+    fireEvent.click(screen.getByText('Tauthy'))
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['backup'], 'sample.json')] } })
+    expect(await screen.findByText('sample.json')).toBeInTheDocument()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(screen.getAllByText('Dropbox')).toHaveLength(2)
+    expect(screen.getByText('sample.json')).toBeInTheDocument()
+    expect(vault.checkVault).toHaveBeenCalledOnce()
+    expect(vault.prepare).toHaveBeenCalledOnce()
+  })
 
   it('goes directly from onboarding to home with passwordless file storage', async () => {
     localStorage.setItem('showWelcome', 'true')
-    vault.fileBackend = true
     let created = false
     vault.prepare.mockImplementation(async () => ({
       lifecycle: created ? 'active' : 'new',
@@ -204,7 +202,7 @@ describe('vault initialization', () => {
   })
 
   it('recovers from a stale password setting by showing the unlock screen', async () => {
-    vault.checkVault.mockRejectedValueOnce(new Error('Please try another password.'))
+    vault.checkVault.mockRejectedValueOnce({ code: 'vaultAuthenticationFailed' })
     renderMain()
     await flushPromises()
 
@@ -213,7 +211,7 @@ describe('vault initialization', () => {
   })
 
   it('initializes a missing vault record and opens the account screen', async () => {
-    vault.checkVault.mockRejectedValueOnce(new Error('record not found'))
+    vault.checkVault.mockRejectedValueOnce({ code: 'vaultRecordMissing' })
     renderMain()
     await flushPromises()
 
@@ -222,16 +220,16 @@ describe('vault initialization', () => {
   })
 
   it('shows an initialization error and recovers when retried', async () => {
-    vault.checkVault.mockRejectedValueOnce(new Error('vault read failed'))
+    vault.checkVault.mockRejectedValueOnce({ code: 'vaultIo' })
     renderMain()
     await flushPromises()
 
-    expect(screen.getByText('vaultUi.openFailed vault read failed')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to read the vault.')
 
     fireEvent.click(screen.getByRole('button', { name: 'vaultUi.retry' }))
     await flushPromises()
 
-    expect(vault.unlock).toHaveBeenCalledWith('')
+    expect(vault.prepare).toHaveBeenLastCalledWith(true)
     expect(screen.getByText('Accounts')).toBeInTheDocument()
   })
 
@@ -253,7 +251,6 @@ describe('vault initialization', () => {
   it.each(['new', 'deleted'])(
     'opens an empty %s vault without an extra creation step',
     async (lifecycle) => {
-      vault.fileBackend = true
       localStorage.setItem('isPasswordSet', 'false')
       vault.prepare
         .mockResolvedValueOnce({ lifecycle, status: 'locked' })
@@ -268,7 +265,6 @@ describe('vault initialization', () => {
   )
 
   it('routes a locked file vault to unlock even when the legacy password flag is false', async () => {
-    vault.fileBackend = true
     vault.prepare.mockResolvedValue({
       lifecycle: 'active',
       status: 'locked',
@@ -287,7 +283,6 @@ describe('vault initialization', () => {
   })
 
   it('does not reset a missing migrated vault and exposes explicit recovery deletion', async () => {
-    vault.fileBackend = true
     vault.prepare.mockRejectedValue({ code: 'vaultMissing' })
     renderMain()
     await flushPromises()
@@ -297,26 +292,15 @@ describe('vault initialization', () => {
     expect(vault.create).not.toHaveBeenCalled()
   })
 
-  it('keeps deferred accounts usable and retries only on an explicit click', async () => {
-    vault.fileBackend = true
-    vault.prepare.mockResolvedValue({
-      lifecycle: 'legacyMigrationPending',
-      status: 'unlocked',
-      usingLegacy: true,
-    })
-    vault.retryMigration.mockResolvedValue({
-      lifecycle: 'active',
-      status: 'unlocked',
-      usingLegacy: false,
-    })
+  it('shows upgrade guidance without offering deletion or creating a vault', async () => {
+    vault.prepare.mockRejectedValue({ code: 'vaultLegacyUpgradeRequired' })
     renderMain()
     await flushPromises()
-    expect(screen.getByText('Accounts')).toBeInTheDocument()
-    expect(screen.getByText('vaultUi.deferred')).toBeInTheDocument()
-    expect(vault.retryMigration).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'vaultUi.retryMigration' }))
-    await flushPromises()
-    expect(vault.retryMigration).toHaveBeenCalledWith('')
-    expect(screen.queryByText('vaultUi.deferred')).not.toBeInTheDocument()
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Finish the storage upgrade in Tauthy 0.6.0.',
+    )
+    expect(screen.queryByRole('button', { name: 'security.deleteVault' })).not.toBeInTheDocument()
+    expect(vault.create).not.toHaveBeenCalled()
   })
 })

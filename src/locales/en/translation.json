@@ -45,8 +45,6 @@
     "later": "Later"
   },
   "vaultUi": {
-    "deferred": "Tauthy couldn’t finish setting up secure storage. Your accounts still work. Try again and allow access if prompted.",
-    "retryMigration": "Try again",
     "replaceTitle": "Replace vault from file",
     "replaceExplanation": "For recovery from a password-protected vault.tauthy file only. To add accounts from a backup, use Import instead. Device-protected files are not portable backups.",
     "replaceWarning": "This replaces all local accounts and disconnects sync. Cloud files are not deleted. Keep an independent export first; reconnect sync after replacement.",
@@ -61,7 +59,7 @@
     "createHint": "Choose a password, or leave it blank to open Tauthy without one."
   },
   "vaultErrors": {
-    "migrationRequired": "Complete the storage upgrade before changing protection or replacing the vault.",
+    "legacyUpgradeRequired": "This vault needs a storage upgrade. Back up your vault files, open Tauthy 0.6.0, and unlock to finish the upgrade before using this version.",
     "authentication": "Incorrect password.",
     "corrupt": "The vault cannot be read. Restore an independent backup; do not delete the original.",
     "unsupported": "This vault format is not supported.",
@@ -74,7 +72,6 @@
     "credentialMalformed": "The stored device key cannot be read. It has not been overwritten.",
     "reconciliation": "Vault files do not match the saved transaction. Keep the files and recover from a backup.",
     "stagedCleanup": "The active vault is readable, but vault.pending.tauthy could not be safely cleaned up. Keep the files for recovery.",
-    "copyCleanup": "A legacy migration working copy could not be safely cleaned up. Keep the files for recovery.",
     "preparation": "An interrupted protection change or import needs its original passwords and confirmation to resume.",
     "tooLarge": "The vault exceeds the supported size limit.",
     "emptyPassword": "Choose a nonempty password or device protection.",

@@ -45,8 +45,6 @@
     "later": "Más tarde"
   },
   "vaultUi": {
-    "deferred": "Tauthy no pudo terminar de configurar el almacenamiento seguro. Tus cuentas siguen funcionando. Inténtalo de nuevo y permite el acceso si se te solicita.",
-    "retryMigration": "Intentar de nuevo",
     "replaceTitle": "Reemplazar bóveda desde archivo",
     "replaceExplanation": "Solo para recuperar un archivo vault.tauthy protegido por contraseña. Para añadir cuentas de una copia de seguridad, usa Importar. Los archivos protegidos por un dispositivo no son copias portátiles.",
     "replaceWarning": "Reemplaza todas las cuentas locales y desconecta la sincronización. No borra los archivos en la nube. Conserva primero una exportación independiente y vuelve a conectar la sincronización después.",
@@ -61,7 +59,7 @@
     "createHint": "Elige una contraseña o deja el campo vacío para abrir Tauthy sin una."
   },
   "vaultErrors": {
-    "migrationRequired": "Completa la actualización del almacenamiento antes de cambiar la protección o reemplazar la bóveda.",
+    "legacyUpgradeRequired": "Esta bóveda necesita una actualización de almacenamiento. Haz una copia de seguridad de los archivos de la bóveda, abre Tauthy 0.6.0 y desbloquéala para completar la actualización antes de usar esta versión.",
     "authentication": "Contraseña incorrecta.",
     "corrupt": "No se puede leer la bóveda. Restaura una copia independiente sin borrar el original.",
     "unsupported": "Este formato de bóveda no es compatible.",
@@ -74,7 +72,6 @@
     "credentialMalformed": "La clave almacenada no se puede leer. No se ha sobrescrito.",
     "reconciliation": "Los archivos no coinciden con la transacción guardada. Consérvalos y recupera una copia de seguridad.",
     "stagedCleanup": "La bóveda activa es legible, pero vault.pending.tauthy no se pudo limpiar de forma segura. Conserva los archivos para recuperarlos.",
-    "copyCleanup": "Una copia de trabajo de migración no se pudo limpiar de forma segura. Conserva los archivos para recuperarlos.",
     "preparation": "Un cambio de protección o una importación interrumpida necesita las contraseñas originales y confirmación.",
     "tooLarge": "La bóveda supera el tamaño admitido.",
     "emptyPassword": "Elige una contraseña no vacía o la protección del dispositivo.",

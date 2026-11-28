@@ -16,16 +16,6 @@ use crate::{
   vault_transaction::{self, Credentials},
 };
 
-/// Capability negotiation only: no filesystem or credential side effects.
-#[tauri::command]
-pub(crate) fn vault_backend() -> &'static str {
-  if cfg!(feature = "file-vault") {
-    "fileV1"
-  } else {
-    "stronghold"
-  }
-}
-
 #[derive(Clone)]
 pub(crate) struct FileVaultState(Arc<Runtime>);
 impl FileVaultState {
@@ -112,7 +102,6 @@ fn transaction_error(error: &vault_transaction::Error) -> &'static str {
     E::CredentialMalformed => "vaultCredentialMalformed",
     E::SourceChanged | E::RecordsChanged => "vaultSourceChanged",
     E::StagedCleanupFailed(_) => "vaultStagedCleanupFailed",
-    E::LegacyCopyCleanupFailed => "vaultLegacyCopyCleanupFailed",
     E::ConfirmationRequired => "vaultConfirmationRequired",
     E::Conflict | E::ReconciliationFailed => "vaultReconciliationFailed",
     E::Interrupted => "vaultTaskFailed",
@@ -124,7 +113,6 @@ pub(crate) fn error_code(error: &vault_runtime::Error) -> &'static str {
     E::Locked => "vaultLocked",
     E::StateUnavailable => "vaultStateUnavailable",
     E::CreationRequired => "vaultCreationRequired",
-    E::MigrationRequired => "vaultMigrationRequired",
     E::Transaction(error) => transaction_error(error),
     E::Metadata(error) => match error {
       vault_metadata::Error::Envelope(error) => envelope_error(error),
@@ -133,8 +121,7 @@ pub(crate) fn error_code(error: &vault_runtime::Error) -> &'static str {
       vault_metadata::Error::IdentityMismatch => "vaultIdentityMismatch",
       vault_metadata::Error::MissingVault => "vaultMissing",
       vault_metadata::Error::SourceChanged => "vaultSourceChanged",
-      vault_metadata::Error::CorruptLegacy => "vaultLegacyCorrupt",
-      vault_metadata::Error::UnsupportedLegacy => "vaultLegacyUnsupported",
+      vault_metadata::Error::LegacyUpgradeRequired => "vaultLegacyUpgradeRequired",
       vault_metadata::Error::ReconciliationFailed => "vaultReconciliationFailed",
     },
   }
@@ -146,10 +133,6 @@ pub(crate) fn error_code(error: &vault_runtime::Error) -> &'static str {
 struct LazyCredentials(Option<PlatformCredentials>);
 impl LazyCredentials {
   fn adapter(&mut self) -> Result<&mut PlatformCredentials, vault_transaction::Error> {
-    #[cfg(feature = "migration-test")]
-    if crate::migration_test::deny_credentials() {
-      return Err(vault_transaction::Error::CredentialAccessDenied);
-    }
     if self.0.is_none() {
       self.0 = Some(PlatformCredentials::new()?);
     }
@@ -185,8 +168,6 @@ pub(crate) struct VaultStatus {
   protection_hint: Option<&'static str>,
   operation: Option<vault_journal::Operation>,
   phase: Option<vault_journal::Phase>,
-  migration_deferred: Option<vault_runtime::Deferred>,
-  using_legacy: bool,
 }
 fn status_at(runtime: &Runtime) -> Result<VaultStatus, CommandError> {
   let status = runtime.status()?;
@@ -194,26 +175,19 @@ fn status_at(runtime: &Runtime) -> Result<VaultStatus, CommandError> {
     status: if status.locked { "locked" } else { "unlocked" },
     lifecycle: status.metadata.lifecycle,
     backend: status.metadata.backend,
-    using_legacy: status.legacy_password.is_some(),
-    protection_hint: status
-      .legacy_password
-      .map(|password| if password { "password" } else { "none" })
-      .or_else(|| {
-        status.metadata.identity_hint.map(|id| {
-          if id.credential {
-            "deviceCredential"
-          } else {
-            "password"
-          }
-        })
-      }),
+    protection_hint: status.metadata.identity_hint.map(|id| {
+      if id.credential {
+        "deviceCredential"
+      } else {
+        "password"
+      }
+    }),
     operation: status.metadata.operation,
     phase: status.metadata.phase,
-    migration_deferred: status.migration_deferred,
   })
 }
 
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_status(
   state: State<'_, FileVaultState>,
 ) -> Result<VaultStatus, CommandError> {
@@ -222,25 +196,18 @@ pub(crate) async fn vault_status(
     .await
     .map_err(task_failed)?
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_initialize(state: State<'_, FileVaultState>) -> Result<(), CommandError> {
   let runtime = state.0.clone();
-  tauri::async_runtime::spawn_blocking(move || match runtime.cleanup_temporary_files() {
-    Err(vault_runtime::Error::Transaction(vault_transaction::Error::Journal(
-      vault_journal::Error::Unsupported,
-    )))
-      if runtime
-        .status()
-        .is_ok_and(|status| status.metadata.lifecycle == vault_metadata::Lifecycle::Legacy) =>
-    {
-      Ok(())
-    }
-    result => result.map_err(CommandError::from),
+  tauri::async_runtime::spawn_blocking(move || {
+    runtime
+      .cleanup_temporary_files()
+      .map_err(CommandError::from)
   })
   .await
   .map_err(task_failed)?
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_load(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -261,7 +228,7 @@ pub(crate) async fn vault_load(
   })
   .await
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_create(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -285,22 +252,7 @@ pub(crate) async fn vault_create(
   })
   .await
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
-pub(crate) async fn vault_migrate(
-  app: AppHandle,
-  state: State<'_, FileVaultState>,
-  password: String,
-) -> Result<(), CommandError> {
-  let runtime = state.0.clone();
-  let password = Zeroizing::new(password);
-  mutate(&app, move || {
-    runtime
-      .migrate_legacy(&password, &mut LazyCredentials::default())
-      .map_err(CommandError::from)
-  })
-  .await
-}
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_get(state: State<'_, FileVaultState>) -> Result<String, CommandError> {
   let runtime = state.0.clone();
   tauri::async_runtime::spawn_blocking(move || {
@@ -314,7 +266,7 @@ pub(crate) async fn vault_get(state: State<'_, FileVaultState>) -> Result<String
   .await
   .map_err(task_failed)?
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_save(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -332,7 +284,7 @@ pub(crate) async fn vault_save(
   })
   .await
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_unload(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -340,7 +292,7 @@ pub(crate) async fn vault_unload(
   let runtime = state.0.clone();
   mutate(&app, move || runtime.lock().map_err(CommandError::from)).await
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_delete(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -354,7 +306,7 @@ pub(crate) async fn vault_delete(
   })
   .await
 }
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_change_password(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -378,7 +330,7 @@ pub(crate) async fn vault_change_password(
   .await
 }
 
-#[cfg_attr(feature = "file-vault", tauri::command)]
+#[tauri::command]
 pub(crate) async fn vault_import_foreign(
   app: AppHandle,
   state: State<'_, FileVaultState>,
@@ -430,9 +382,7 @@ fn foreign_for_local_import(foreign: vault_file::Vault) -> Result<vault_file::Va
   let mut records = foreign.records.copy().map_err(|error| CommandError {
     code: envelope_error(&error),
   })?;
-  records.remove(&crate::legacy_vault::store_key_for(
-    crate::sync::SYNC_STORE_NAME,
-  ));
+  records.remove(&vault_file::store_key_for(crate::sync::SYNC_STORE_NAME));
   foreign.with_records(records).map_err(|error| CommandError {
     code: envelope_error(&error),
   })

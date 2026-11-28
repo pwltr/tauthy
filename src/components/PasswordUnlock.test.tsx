@@ -5,22 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const vault = vi.hoisted(() => ({
   prepare: vi.fn(),
   checkVault: vi.fn(),
-  isUnlocked: vi.fn(),
   lock: vi.fn(),
   reset: vi.fn(),
   unlock: vi.fn(),
   getStatus: vi.fn(),
 }))
-const backend = vi.hoisted(() => ({ file: false }))
-
-vi.mock('~/utils/storage', () => ({
-  vault: {
-    ...vault,
-    get fileBackend() {
-      return backend.file
-    },
-  },
-}))
+vi.mock('~/utils/storage', () => ({ vault }))
 vi.mock('~/hooks/useVaultProtection', () => ({
   useVaultProtection: () => localStorage.getItem('isPasswordSet') === 'true',
 }))
@@ -78,12 +68,14 @@ describe('password unlock flow', () => {
     window.localStorage.setItem('shouldAutoLock', 'false')
 
     unlocked = false
-    backend.file = false
     Object.values(vault).forEach((mock) => mock.mockReset())
     vault.checkVault.mockResolvedValue('[]')
-    vault.prepare.mockResolvedValue({ lifecycle: 'active', protectionHint: 'password' })
+    vault.prepare.mockImplementation(async () => ({
+      lifecycle: 'active',
+      protectionHint: 'password',
+      status: unlocked ? 'unlocked' : 'locked',
+    }))
     vault.getStatus.mockResolvedValue({ lifecycle: 'active', protectionHint: 'password' })
-    vault.isUnlocked.mockImplementation(async () => unlocked)
     vault.lock.mockImplementation(async () => {
       unlocked = false
     })
@@ -96,19 +88,14 @@ describe('password unlock flow', () => {
     vi.useRealTimers()
   })
 
-  it.each([false, true])(
-    'has no artificial startup delay (file backend: %s)',
-    async (fileBackend) => {
-      backend.file = fileBackend
-      renderApp('/unlock')
-      await flushPromises()
-      expect(screen.getByRole('button', { name: 'Unlock' })).toBeEnabled()
-      expect(vault.unlock).not.toHaveBeenCalled()
-    },
-  )
+  it('has no artificial startup delay', async () => {
+    renderApp('/unlock')
+    await flushPromises()
+    expect(screen.getByRole('button', { name: 'Unlock' })).toBeEnabled()
+    expect(vault.unlock).not.toHaveBeenCalled()
+  })
 
   it('waits only for real recovery metadata before allowing unlock', async () => {
-    backend.file = true
     let finish!: (status: object) => void
     vault.getStatus.mockImplementation(
       () =>
@@ -161,7 +148,7 @@ describe('password unlock flow', () => {
     await flushPromises()
 
     expect(screen.getByText('Accounts')).toBeInTheDocument()
-    expect(vault.isUnlocked).toHaveBeenCalledOnce()
+    expect(vault.prepare).toHaveBeenCalledOnce()
     expect(screen.queryByText('Welcome back')).not.toBeInTheDocument()
   })
 
@@ -174,7 +161,7 @@ describe('password unlock flow', () => {
   })
 
   it('shows an invalid-password error after a failed unlock', async () => {
-    vault.unlock.mockRejectedValueOnce(new Error('Please try another password.'))
+    vault.unlock.mockRejectedValueOnce({ code: 'vaultAuthenticationFailed' })
     renderApp('/unlock')
     await flushPromises()
 
@@ -190,7 +177,6 @@ describe('password unlock flow', () => {
   })
 
   it('does not offer replacement or deletion for a wrong password on a migrated vault', async () => {
-    backend.file = true
     vault.unlock.mockRejectedValueOnce({ code: 'vaultAuthenticationFailed' })
     renderApp('/unlock')
     await flushPromises()
@@ -207,7 +193,6 @@ describe('password unlock flow', () => {
   })
 
   it('still offers recovery actions for a structurally corrupt migrated vault', async () => {
-    backend.file = true
     vault.unlock.mockRejectedValueOnce({ code: 'vaultCorrupt' })
     renderApp('/unlock')
     await flushPromises()

@@ -1,8 +1,5 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#[cfg(all(feature = "migration-test", feature = "isolated-preview"))]
-compile_error!("migration-test and isolated-preview cannot be enabled together");
-
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
@@ -11,10 +8,6 @@ mod aegis;
 mod commands;
 mod diagnostics;
 mod ente;
-#[cfg_attr(feature = "file-vault", allow(dead_code))]
-mod legacy_vault;
-#[cfg(feature = "migration-test")]
-mod migration_test;
 mod otp;
 mod proton;
 mod sync;
@@ -24,8 +17,6 @@ mod twofas;
 mod vault_access;
 #[allow(dead_code)]
 mod vault_commands;
-// File storage is the default. Legacy commands remain available only in builds
-// using --no-default-features; the legacy reader is still used for migration.
 #[allow(dead_code)]
 mod vault_credentials;
 #[allow(dead_code)]
@@ -44,22 +35,13 @@ mod vault_transaction;
 #[cfg(target_os = "windows")]
 mod windows_startup;
 
-#[cfg(not(feature = "file-vault"))]
-use legacy_vault as application_commands;
-#[cfg(feature = "file-vault")]
-use vault_commands as application_commands;
-
 #[cfg(target_os = "macos")]
 mod menu;
 #[cfg(target_os = "macos")]
 mod quick_picker;
 
 fn protect_window_content() -> bool {
-  !cfg!(any(
-    debug_assertions,
-    feature = "migration-test",
-    feature = "isolated-preview"
-  ))
+  !cfg!(any(debug_assertions, feature = "isolated-preview"))
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -117,9 +99,6 @@ fn main() {
     tray::show_main_window(app);
   }));
 
-  #[cfg(not(feature = "file-vault"))]
-  let builder = builder.manage(legacy_vault::VaultState::default());
-
   #[cfg(any(target_os = "macos", target_os = "windows"))]
   let builder = builder.manage(StartupVisibility::default());
 
@@ -140,7 +119,7 @@ fn main() {
     .plugin(tauri_plugin_shell::init());
 
   // Isolated apps must never install a production update over themselves.
-  #[cfg(not(any(feature = "migration-test", feature = "isolated-preview")))]
+  #[cfg(not(feature = "isolated-preview"))]
   let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
   let builder = builder.invoke_handler(tauri::generate_handler![
@@ -158,8 +137,6 @@ fn main() {
     quick_picker::quick_picker_dismiss,
     #[cfg(target_os = "macos")]
     quick_picker::quick_picker_open_main,
-    #[cfg(feature = "migration-test")]
-    migration_test::import_diagnostic,
     aegis::decrypt_aegis_vault,
     ente::decrypt_ente_export,
     proton::decrypt_proton_export,
@@ -169,23 +146,16 @@ fn main() {
     diagnostics::diagnostics_export,
     #[cfg(target_os = "macos")]
     menu::menu_set_enabled,
-    #[cfg(feature = "file-vault")]
     vault_commands::vault_initialize,
-    #[cfg(feature = "file-vault")]
     vault_commands::vault_create,
-    #[cfg(feature = "file-vault")]
-    vault_commands::vault_migrate,
-    #[cfg(feature = "file-vault")]
     vault_commands::vault_delete,
-    #[cfg(feature = "file-vault")]
     vault_commands::vault_import_foreign,
-    application_commands::vault_load,
-    application_commands::vault_change_password,
-    application_commands::vault_get,
-    application_commands::vault_save,
-    application_commands::vault_unload,
-    vault_commands::vault_backend,
-    application_commands::vault_status,
+    vault_commands::vault_load,
+    vault_commands::vault_change_password,
+    vault_commands::vault_get,
+    vault_commands::vault_save,
+    vault_commands::vault_unload,
+    vault_commands::vault_status,
     sync::pubky_sync_start,
     sync::pubky_sync_poll,
     sync::pubky_sync_cancel,
@@ -217,16 +187,6 @@ fn main() {
         .unwrap_or_else(diagnostics::Diagnostics::memory_only);
       let _ = diagnostics.record("app.start", None);
       app.manage(diagnostics);
-      if cfg!(feature = "migration-test")
-        != (app.config().identifier == "com.pwltr.tauthy.migrationtest")
-      {
-        return Err(
-          std::io::Error::other(
-            "migration-test feature and isolated app configuration must be used together",
-          )
-          .into(),
-        );
-      }
       if cfg!(feature = "isolated-preview")
         != (app.config().identifier == "com.pwltr.tauthy.preview")
       {
@@ -237,9 +197,8 @@ fn main() {
           .into(),
         );
       }
-      #[cfg(feature = "file-vault")]
       {
-        #[cfg(not(any(feature = "migration-test", feature = "isolated-preview")))]
+        #[cfg(not(feature = "isolated-preview"))]
         let name = if cfg!(debug_assertions) {
           "tauthy-dev"
         } else {
@@ -251,13 +210,8 @@ fn main() {
         } else {
           "tauthy-preview"
         };
-        #[cfg(not(feature = "migration-test"))]
         let directory = app.path().data_dir()?.join(name);
-        #[cfg(feature = "migration-test")]
-        let directory = migration_test::prepare_directory(&app.path().data_dir()?)?;
         std::fs::create_dir_all(&directory)?;
-        #[cfg(feature = "migration-test")]
-        app.manage(migration_test::ImportDiagnostics::new(&directory)?);
         app.manage(vault_commands::FileVaultState::new(directory));
       }
       // Production builds keep account codes out of screenshots and screen sharing.
@@ -357,11 +311,7 @@ mod tests {
 
   #[test]
   fn screen_capture_policy_matches_the_build() {
-    if cfg!(any(
-      debug_assertions,
-      feature = "migration-test",
-      feature = "isolated-preview"
-    )) {
+    if cfg!(any(debug_assertions, feature = "isolated-preview")) {
       assert!(!protect_window_content());
     } else {
       assert!(protect_window_content());

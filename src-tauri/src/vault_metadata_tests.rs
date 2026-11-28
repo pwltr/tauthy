@@ -10,38 +10,6 @@ fn write(directory: &Path, name: &str, bytes: &[u8]) {
   file.write_all(bytes).unwrap();
 }
 
-#[test]
-fn deferred_source_is_mutable_but_prepared_candidates_are_never_legacy_authoritative() {
-  let directory = tempfile::tempdir().unwrap();
-  write(directory.path(), "vault.stronghold", b"PARTI\x03\x00old");
-  let target = candidate(true);
-  let mut j = journal(
-    directory.path(),
-    &target,
-    Operation::Migrate,
-    Phase::MigrationDeferred,
-  );
-  write(directory.path(), "vault.stronghold", b"PARTI\x03\x00edited");
-  assert_eq!(
-    inspect(directory.path()).unwrap().lifecycle,
-    Lifecycle::LegacyMigrationPending
-  );
-  j.phase = Phase::CredentialStageIntent;
-  save_journal(directory.path(), &j);
-  assert_eq!(inspect(directory.path()).err(), Some(Error::SourceChanged));
-  j.phase = Phase::MigrationDeferred;
-  save_journal(directory.path(), &j);
-  write(
-    directory.path(),
-    "vault.pending.tauthy",
-    &target.seal().unwrap(),
-  );
-  assert_eq!(
-    inspect(directory.path()).err(),
-    Some(Error::ReconciliationFailed)
-  );
-}
-
 fn candidate(credential: bool) -> Vault {
   Vault::create_identity_for_tests(
     Records::default(),
@@ -93,23 +61,6 @@ fn save_journal(directory: &Path, journal: &Journal) {
 }
 
 #[test]
-fn new_and_legacy_protection_is_unknown() {
-  let dir = tempfile::tempdir().unwrap();
-  assert_eq!(inspect(dir.path()).unwrap().lifecycle, Lifecycle::New);
-  for (version, backend) in [(2, Backend::StrongholdV2), (3, Backend::StrongholdV3)] {
-    write(
-      dir.path(),
-      "vault.stronghold",
-      &[b'P', b'A', b'R', b'T', b'I', version, 0],
-    );
-    let metadata = inspect(dir.path()).unwrap();
-    assert_eq!(metadata.lifecycle, Lifecycle::Legacy);
-    assert_eq!(metadata.backend, Some(backend));
-    assert_eq!(metadata.identity_hint, None);
-  }
-}
-
-#[test]
 fn active_is_a_prompt_hint_not_authentication() {
   for credential in [false, true] {
     let dir = tempfile::tempdir().unwrap();
@@ -141,24 +92,6 @@ fn missing_completed_vault_never_falls_back_to_legacy() {
     Phase::Completed,
   );
   assert_eq!(inspect(dir.path()), Err(Error::MissingVault));
-}
-
-#[test]
-fn deferred_candidate_does_not_claim_credential_failure() {
-  let dir = tempfile::tempdir().unwrap();
-  write(dir.path(), "vault.stronghold", b"PARTI\x02\x00");
-  journal(
-    dir.path(),
-    &candidate(true),
-    Operation::Migrate,
-    Phase::CredentialStageIntent,
-  );
-  let metadata = inspect(dir.path()).unwrap();
-  assert_eq!(metadata.lifecycle, Lifecycle::LegacyMigrationPending);
-  assert_eq!(metadata.backend, Some(Backend::StrongholdV2));
-  assert_eq!(metadata.identity_hint, None);
-  write(dir.path(), "vault.stronghold", b"PARTI\x03\x00");
-  assert_eq!(inspect(dir.path()), Err(Error::SourceChanged));
 }
 
 #[test]
@@ -207,12 +140,7 @@ fn deletion_denies_access_without_parsing_surviving_files() {
 
 #[test]
 fn no_journal_or_stray_artifacts_never_mean_new() {
-  for name in [
-    "vault.pending.tauthy",
-    "vault.rollback.tauthy",
-    "vault.stronghold.retired",
-    "vault.stronghold.v2-backup",
-  ] {
+  for name in ["vault.pending.tauthy", "vault.rollback.tauthy"] {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), name, b"stray");
     assert_eq!(inspect(dir.path()), Err(Error::ReconciliationFailed));
@@ -301,24 +229,6 @@ fn staged_identity_must_match_the_transaction() {
 }
 
 #[test]
-fn unsupported_legacy_and_corrupt_journal_require_recovery() {
-  let dir = tempfile::tempdir().unwrap();
-  for (bytes, error) in [
-    (b"PARTI\x01\x00".as_slice(), Error::UnsupportedLegacy),
-    (b"PARTI\x03".as_slice(), Error::CorruptLegacy),
-    (b"wrong!!".as_slice(), Error::CorruptLegacy),
-  ] {
-    write(dir.path(), "vault.stronghold", bytes);
-    assert_eq!(inspect(dir.path()), Err(error));
-  }
-  write(dir.path(), "vault.transaction.json", b"{}");
-  assert_eq!(
-    inspect(dir.path()),
-    Err(Error::Journal(vault_journal::Error::Corrupt))
-  );
-}
-
-#[test]
 fn fingerprint_failures_preserve_recovery_guidance() {
   assert_eq!(fingerprint_error(vault_transaction::Error::Io), Error::Io);
   assert_eq!(
@@ -374,4 +284,33 @@ fn symlinks_are_not_vaults() {
   )
   .unwrap();
   assert_eq!(inspect(dir.path()), Err(Error::ReconciliationFailed));
+}
+
+#[test]
+fn previous_vault_artifacts_require_an_upgrade_without_changing_files() {
+  for name in PREVIOUS_VAULT_FILES {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(inspect(dir.path()).unwrap().lifecycle, Lifecycle::New);
+    write(dir.path(), name, b"previous vault");
+    assert_eq!(inspect(dir.path()), Err(Error::LegacyUpgradeRequired));
+    assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"previous vault");
+  }
+}
+
+#[test]
+fn interrupted_migrations_require_an_upgrade_even_with_a_current_envelope() {
+  let dir = tempfile::tempdir().unwrap();
+  let vault = candidate(true);
+  write(dir.path(), "vault.stronghold", b"previous vault");
+  for phase in [
+    Phase::MigrationDeferred,
+    Phase::InstalledVerified,
+    Phase::Retired,
+  ] {
+    journal(dir.path(), &vault, Operation::Migrate, phase);
+    write(dir.path(), "vault.tauthy", &vault.seal().unwrap());
+    assert_eq!(inspect(dir.path()), Err(Error::LegacyUpgradeRequired));
+  }
+  write(dir.path(), "vault.tauthy", b"incomplete encrypted file");
+  assert_eq!(inspect(dir.path()), Err(Error::LegacyUpgradeRequired));
 }

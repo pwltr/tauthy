@@ -39,7 +39,6 @@ const VaultRecovery = () => {
   }, [setAppBarTitle, t])
 
   useEffect(() => {
-    if (!vault.fileBackend) return
     let active = true
     void vault
       .getStatus()

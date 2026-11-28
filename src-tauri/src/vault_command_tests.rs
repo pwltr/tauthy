@@ -7,23 +7,14 @@ use crate::{
 use std::fs;
 
 #[test]
-fn backend_negotiation_matches_only_the_compile_time_feature() {
-  assert_eq!(
-    vault_backend(),
-    if cfg!(feature = "file-vault") {
-      "fileV1"
-    } else {
-      "stronghold"
-    }
-  );
-}
-
-#[test]
 fn typed_errors_do_not_confuse_authentication_foreign_identity_or_cleanup() {
   let cases = [
     (RuntimeError::Locked, "vaultLocked"),
     (RuntimeError::CreationRequired, "vaultCreationRequired"),
-    (RuntimeError::MigrationRequired, "vaultMigrationRequired"),
+    (
+      RuntimeError::Metadata(vault_metadata::Error::LegacyUpgradeRequired),
+      "vaultLegacyUpgradeRequired",
+    ),
     (
       RuntimeError::Transaction(TxError::Envelope(vault_file::Error::Authentication)),
       "vaultAuthenticationFailed",
@@ -37,10 +28,6 @@ fn typed_errors_do_not_confuse_authentication_foreign_identity_or_cleanup() {
         vault_file::Error::Corrupt,
       )))),
       "vaultStagedCleanupFailed",
-    ),
-    (
-      RuntimeError::Transaction(TxError::LegacyCopyCleanupFailed),
-      "vaultLegacyCopyCleanupFailed",
     ),
     (
       RuntimeError::Transaction(TxError::Journal(vault_journal::Error::Unsupported)),
@@ -163,8 +150,8 @@ fn foreign_import_policy_discards_only_copied_sync_identity_and_rekeys_locally()
   let path = foreign_directory.path().join("foreign.tauthy");
   let cloud = foreign_directory.path().join("tauthy-sync");
   fs::write(&cloud, b"untouched cloud file").unwrap();
-  let account_key = crate::legacy_vault::store_key_for(b"vault");
-  let sync_key = crate::legacy_vault::store_key_for(crate::sync::SYNC_STORE_NAME);
+  let account_key = vault_file::store_key_for(b"vault");
+  let sync_key = vault_file::store_key_for(crate::sync::SYNC_STORE_NAME);
   let mut records = Records::default();
   records.insert(account_key.clone(), b"foreign accounts".to_vec());
   records.insert(

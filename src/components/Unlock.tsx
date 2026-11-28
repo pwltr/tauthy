@@ -40,18 +40,18 @@ const Unlock = () => {
   const [recoveryError, setRecoveryError] = useState(false)
   const [rotation, setRotation] = useState(false)
   const [replacement, setReplacement] = useState(false)
-  const [deferred, setDeferred] = useState(false)
+  const [legacyUpgradeRequired, setLegacyUpgradeRequired] = useState(false)
   const [targetPassword, setTargetPassword] = useState('')
   const [openReset, setOpenReset] = useState(false)
   const [isUnlocking, setIsUnlocking] = useState(false)
-  const [isCheckingStatus, setIsCheckingStatus] = useState(vault.fileBackend)
+  const [isCheckingStatus, setIsCheckingStatus] = useState(true)
   const unlockInFlight = useRef(false)
 
   const onSubmit = async (
     event: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLElement>,
   ) => {
     event.preventDefault()
-    if (unlockInFlight.current || isCheckingStatus) return
+    if (unlockInFlight.current || isCheckingStatus || legacyUpgradeRequired) return
 
     unlockInFlight.current = true
     setIsUnlocking(true)
@@ -77,6 +77,7 @@ const Unlock = () => {
 
       // lock it again in case of wrong status
       await vault.lock().catch(() => undefined)
+      setLegacyUpgradeRequired(vaultErrorCode(err) === 'vaultLegacyUpgradeRequired')
       setRecoveryError(vaultErrorCode(err) !== 'vaultAuthenticationFailed')
       setErrorMessage(
         vaultErrorCode(err) === 'vaultAuthenticationFailed'
@@ -93,30 +94,26 @@ const Unlock = () => {
 
   useEffect(() => {
     let active = true
-    if (vault.fileBackend) {
-      void vault
-        .getStatus()
-        .then((status) => {
-          if (!active) return
-          setDeferred(status.phase === 'migrationDeferred')
-          setRotation(
-            status.lifecycle === 'transactionPending' &&
-              (status.operation === 'rotate' || status.operation === 'replace'),
-          )
-          setReplacement(
-            status.lifecycle === 'transactionPending' && status.operation === 'replace',
-          )
-        })
-        .catch((error) => {
-          if (!active) return
-          setError(true)
-          setRecoveryError(vaultErrorCode(error) !== 'vaultAuthenticationFailed')
-          setErrorMessage(vaultErrorMessage(error, t))
-        })
-        .finally(() => {
-          if (active) setIsCheckingStatus(false)
-        })
-    }
+    void vault
+      .getStatus()
+      .then((status) => {
+        if (!active) return
+        setRotation(
+          status.lifecycle === 'transactionPending' &&
+            (status.operation === 'rotate' || status.operation === 'replace'),
+        )
+        setReplacement(status.lifecycle === 'transactionPending' && status.operation === 'replace')
+      })
+      .catch((error) => {
+        if (!active) return
+        setError(true)
+        setLegacyUpgradeRequired(vaultErrorCode(error) === 'vaultLegacyUpgradeRequired')
+        setRecoveryError(vaultErrorCode(error) !== 'vaultAuthenticationFailed')
+        setErrorMessage(vaultErrorMessage(error, t))
+      })
+      .finally(() => {
+        if (active) setIsCheckingStatus(false)
+      })
     return () => {
       active = false
     }
@@ -142,11 +139,6 @@ const Unlock = () => {
         {t('unlock.subtitle')}
       </Subtitle>
 
-      {deferred && (
-        <Alert severity="info" sx={{ mb: 2, textAlign: 'left' }}>
-          {t('vaultUi.deferred')}
-        </Alert>
-      )}
       {rotation && (
         <Alert severity="info" sx={{ mb: 2, textAlign: 'left' }}>
           {t('vaultErrors.preparation')}
@@ -185,15 +177,16 @@ const Unlock = () => {
           color="primary"
           variant="contained"
           loading={isUnlocking || isCheckingStatus}
+          disabled={legacyUpgradeRequired}
           onClick={onSubmit}
         >
           {t('unlock.unlock')}
         </Button>
       </form>
-      {vault.fileBackend && ((error && recoveryError) || replacement) && (
+      {!legacyUpgradeRequired && ((error && recoveryError) || replacement) && (
         <Button onClick={() => navigate('/vault-recovery')}>{t('vaultUi.replaceTitle')}</Button>
       )}
-      {vault.fileBackend && error && recoveryError && (
+      {!legacyUpgradeRequired && error && recoveryError && (
         <Button color="error" onClick={() => setOpenReset(true)}>
           {t('security.deleteVault')}
         </Button>

@@ -11,11 +11,8 @@ vi.mock('~/components/Modal', () => ({
 }))
 
 const mocks = vi.hoisted(() => ({
-  fileBackend: false,
   create: vi.fn(),
   destroy: vi.fn(),
-  unlock: vi.fn(),
-  reset: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
 }))
@@ -34,27 +31,12 @@ describe('vault deletion', () => {
   beforeEach(() => {
     window.localStorage.clear()
     window.localStorage.setItem('isPasswordSet', 'true')
-    mocks.fileBackend = false
     Object.values(mocks).forEach((mock) => {
       if (typeof mock === 'function') mock.mockReset()
-    })
-
-    let unlocked = true
-    mocks.destroy.mockImplementation(async () => {
-      unlocked = false
-      localStorage.setItem('isPasswordSet', 'false')
-    })
-    mocks.unlock.mockImplementation(async (password: string) => {
-      if (password !== '') throw new Error('Unexpected password')
-      unlocked = true
-    })
-    mocks.reset.mockImplementation(async () => {
-      if (!unlocked) throw new Error('vault is locked')
     })
   })
 
   it('creates a usable empty file vault only after confirmed deletion finishes', async () => {
-    mocks.fileBackend = true
     const order: string[] = []
     mocks.destroy.mockImplementation(async () => {
       order.push('delete')
@@ -74,12 +56,9 @@ describe('vault deletion', () => {
     await waitFor(() => expect(screen.getByText('Accounts')).toBeInTheDocument())
     expect(order).toEqual(['delete', 'create'])
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith()
-    expect(mocks.unlock).not.toHaveBeenCalled()
-    expect(mocks.reset).not.toHaveBeenCalled()
   })
 
   it('does not create a new vault when deletion cleanup fails', async () => {
-    mocks.fileBackend = true
     mocks.destroy.mockRejectedValue({ code: 'vaultReconciliationFailed' })
     const onClose = vi.fn()
     render(
@@ -92,26 +71,5 @@ describe('vault deletion', () => {
     expect(mocks.create).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
     expect(mocks.success).not.toHaveBeenCalled()
-  })
-
-  it('opens a fresh vault before writing an empty record and returns home', async () => {
-    render(
-      <MemoryRouter initialEntries={['/security']}>
-        <Routes>
-          <Route path="/security" element={<ResetModal open onClose={vi.fn()} />} />
-          <Route path="/" element={<div>Accounts</div>} />
-        </Routes>
-      </MemoryRouter>,
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'security.deleteVault' }))
-
-    await waitFor(() => expect(screen.getByText('Accounts')).toBeInTheDocument())
-    expect(mocks.destroy).toHaveBeenCalledOnce()
-    expect(mocks.unlock).toHaveBeenCalledWith('')
-    expect(mocks.reset).toHaveBeenCalledOnce()
-    expect(window.localStorage.getItem('isPasswordSet')).toBe('false')
-    expect(mocks.success).toHaveBeenCalledWith('toasts.reset')
-    expect(mocks.error).not.toHaveBeenCalled()
   })
 })

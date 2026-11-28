@@ -85,12 +85,12 @@ chmod +x Tauthy_*_amd64.AppImage
 If the AppImage reports a FUSE error, install your distribution's FUSE 2 compatibility package
 (usually `libfuse2` or `fuse2`) and try again.
 
-### Upgrading from 0.2.8 or earlier
+### Upgrading a Stronghold vault to 0.7.0
 
-Export a backup before upgrading. Tauthy 0.3 migrates the encrypted vault to the current Stronghold
-format on the first successful unlock. Until that unlock, the vault remains protected by the legacy
-password derivation. The migration is one-way: Tauthy 0.2.8 and earlier cannot open the migrated
-vault, so restoring an older release also requires restoring the exported backup.
+If you still use a Stronghold vault or have an unfinished storage migration, back up your vault
+files and install [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0) manually. Unlock
+the vault and complete the storage upgrade. Verify that your accounts are available before
+upgrading to 0.7.0. You can also restore a supported account backup on a fresh installation.
 
 ## Credits
 

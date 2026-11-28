@@ -13,6 +13,6 @@ dist-ssr
 
 vault.stronghold
 
-# Tauri-generated schemas and legacy Stronghold test snapshots
+# Tauri-generated schemas
 src-tauri/gen/
 src-tauri/test-storage/
