@@ -122,6 +122,8 @@ pub(crate) fn error_code(error: &vault_runtime::Error) -> &'static str {
       vault_metadata::Error::MissingVault => "vaultMissing",
       vault_metadata::Error::SourceChanged => "vaultSourceChanged",
       vault_metadata::Error::LegacyUpgradeRequired => "vaultLegacyUpgradeRequired",
+      vault_metadata::Error::LegacyRecoveryRequired => "vaultLegacyRecoveryRequired",
+      vault_metadata::Error::LegacyExportRequired => "vaultLegacyExportRequired",
       vault_metadata::Error::ReconciliationFailed => "vaultReconciliationFailed",
     },
   }

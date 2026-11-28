@@ -59,7 +59,9 @@
     "createHint": "Elige una contraseña o deja el campo vacío para abrir Tauthy sin una."
   },
   "vaultErrors": {
-    "legacyUpgradeRequired": "Esta bóveda necesita una actualización de almacenamiento. Haz una copia de seguridad de los archivos de la bóveda, abre Tauthy 0.6.0 y desbloquéala para completar la actualización antes de usar esta versión.",
+    "legacyUpgradeRequired": "Haz una copia de seguridad de los archivos de la bóveda. Abre Tauthy 0.6.0 y desbloquéala. Si Tauthy ofrece reintentar la actualización del almacenamiento, selecciona «Intentar de nuevo». Comprueba que ha terminado y que tus cuentas están disponibles antes de actualizar la aplicación.",
+    "legacyRecoveryRequired": "Hay que recuperar tu bóveda anterior. Conserva los archivos originales. Restaura una copia de seguridad fiable o recupera una copia de la bóveda en Tauthy 0.6.0 antes de actualizar.",
+    "legacyExportRequired": "Este volumen de Windows no permite completar la actualización del almacenamiento. Termínala con Tauthy 0.6.0 en una unidad NTFS local compatible, o exporta tus cuentas desde una bóveda operativa en v0.6.0 y restáuralas en una unidad compatible.",
     "authentication": "Contraseña incorrecta.",
     "corrupt": "No se puede leer la bóveda. Restaura una copia independiente sin borrar el original.",
     "unsupported": "Este formato de bóveda no es compatible.",

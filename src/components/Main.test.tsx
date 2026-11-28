@@ -26,15 +26,16 @@ vi.mock('~/hooks/useVaultProtection', () => ({
 vi.mock('~/components/AppBar', () => ({ default: () => <div>Header</div> }))
 vi.mock('~/utils/sync', () => ({ syncInBackground }))
 vi.mock('~/utils/diagnostics', () => ({ recordDiagnostic }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string) =>
-      ({
-        'vaultErrors.io': 'Unable to read the vault.',
-        'vaultErrors.legacyUpgradeRequired': 'Finish the storage upgrade in Tauthy 0.6.0.',
-      })[key] ?? key,
-  }),
-}))
+vi.mock('react-i18next', () => {
+  const messages: Record<string, string> = {
+    'vaultErrors.io': 'Unable to read the vault.',
+    'vaultErrors.legacyUpgradeRequired': 'Finish the storage upgrade in Tauthy 0.6.0.',
+    'vaultErrors.legacyRecoveryRequired': 'Recover a copy of the vault.',
+    'vaultErrors.legacyExportRequired': 'Complete the upgrade on a supported drive.',
+    'vaultErrors.platform': 'This drive is unsupported.',
+  }
+  return { useTranslation: () => ({ t: (key: string) => messages[key] ?? key }) }
+})
 vi.mock('~/utils', () => ({ prepareImport, exportCodes: vi.fn(), commitPreparedImport: vi.fn() }))
 vi.mock('~/components/Modal', () => ({
   default: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
@@ -292,15 +293,21 @@ describe('vault initialization', () => {
     expect(vault.create).not.toHaveBeenCalled()
   })
 
-  it('shows upgrade guidance without offering deletion or creating a vault', async () => {
-    vault.prepare.mockRejectedValue({ code: 'vaultLegacyUpgradeRequired' })
-    renderMain()
-    await flushPromises()
+  it.each([
+    ['vaultLegacyUpgradeRequired', 'Finish the storage upgrade in Tauthy 0.6.0.'],
+    ['vaultLegacyRecoveryRequired', 'Recover a copy of the vault.'],
+    ['vaultLegacyExportRequired', 'Complete the upgrade on a supported drive.'],
+    ['vaultUnsupportedDurability', 'This drive is unsupported.'],
+  ])(
+    'shows guidance for %s without offering deletion or creating a vault',
+    async (code, message) => {
+      vault.prepare.mockRejectedValue({ code })
+      renderMain()
+      await flushPromises()
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Finish the storage upgrade in Tauthy 0.6.0.',
-    )
-    expect(screen.queryByRole('button', { name: 'security.deleteVault' })).not.toBeInTheDocument()
-    expect(vault.create).not.toHaveBeenCalled()
-  })
+      expect(screen.getByRole('alert')).toHaveTextContent(message)
+      expect(screen.queryByRole('button', { name: 'security.deleteVault' })).not.toBeInTheDocument()
+      expect(vault.create).not.toHaveBeenCalled()
+    },
+  )
 })

@@ -87,10 +87,18 @@ If the AppImage reports a FUSE error, install your distribution's FUSE 2 compati
 
 ### Upgrading a Stronghold vault to 0.7.0
 
-If you still use a Stronghold vault or have an unfinished storage migration, back up your vault
-files and install [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0) manually. Unlock
-the vault and complete the storage upgrade. Verify that your accounts are available before
-upgrading to 0.7.0. You can also restore a supported account backup on a fresh installation.
+Back up your vault files and use [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0)
+for the storage upgrade.
+
+- **Existing vault or unfinished upgrade.** Unlock in v0.6.0 and select **Try again** if Tauthy
+  offers to retry the storage upgrade. Verify that the upgrade has finished and your accounts are
+  available before installing v0.7.0.
+- **Only backup or recovery files remain.** Keep the originals. Restore an account export in a
+  fresh vault, or recover a copy of a known-good Stronghold snapshot as `vault.stronghold` in a
+  clean v0.6.0 data directory. Unlock and complete the storage upgrade there.
+- **Unsupported Windows volume.** Use supported local NTFS storage to complete the upgrade. If
+  v0.6.0 can open your existing vault, you can also export an account backup there and restore it
+  in a fresh vault on a supported drive.
 
 ## Credits
 

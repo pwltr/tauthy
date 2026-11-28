@@ -59,7 +59,9 @@
     "createHint": "Choisissez un mot de passe ou laissez le champ vide pour ouvrir Tauthy sans mot de passe."
   },
   "vaultErrors": {
-    "legacyUpgradeRequired": "Ce coffre nécessite une mise à jour du stockage. Sauvegardez les fichiers du coffre, ouvrez Tauthy 0.6.0 et déverrouillez le coffre pour terminer la mise à jour avant d’utiliser cette version.",
+    "legacyUpgradeRequired": "Sauvegardez les fichiers du coffre, puis ouvrez Tauthy 0.6.0 et déverrouillez le coffre. Sélectionnez « Réessayer » si Tauthy propose de relancer la mise à jour du stockage. Vérifiez que celle-ci est terminée et que vos comptes sont accessibles avant de mettre à jour l’application.",
+    "legacyRecoveryRequired": "Votre ancien coffre doit être récupéré. Conservez les fichiers d’origine. Restaurez une sauvegarde fiable ou récupérez une copie du coffre dans Tauthy 0.6.0 avant la mise à jour.",
+    "legacyExportRequired": "Ce volume Windows ne permet pas de terminer la mise à jour du stockage. Terminez-la avec Tauthy 0.6.0 sur un lecteur NTFS local pris en charge, ou exportez vos comptes depuis un coffre fonctionnel dans v0.6.0 et restaurez-les sur un lecteur pris en charge.",
     "authentication": "Mot de passe incorrect.",
     "corrupt": "Le coffre est illisible. Restaurez une sauvegarde indépendante sans supprimer l'original.",
     "unsupported": "Ce format de coffre n'est pas pris en charge.",

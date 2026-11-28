@@ -59,7 +59,9 @@
     "createHint": "Wähle ein Passwort oder lasse das Feld leer, um Tauthy ohne Passwort zu öffnen."
   },
   "vaultErrors": {
-    "legacyUpgradeRequired": "Dieser Tresor benötigt eine Speicheraktualisierung. Sichere deine Tresordateien, öffne Tauthy 0.6.0 und entsperre den Tresor, um die Aktualisierung vor der Nutzung dieser Version abzuschließen.",
+    "legacyUpgradeRequired": "Sichere deine Tresordateien. Öffne danach Tauthy 0.6.0 und entsperre den Tresor. Wähle „Erneut versuchen“, wenn Tauthy die Speicheraktualisierung erneut anbietet. Prüfe vor dem Versionswechsel, ob die Aktualisierung abgeschlossen ist und deine Konten verfügbar sind.",
+    "legacyRecoveryRequired": "Dein alter Tresor muss wiederhergestellt werden. Bewahre die Originaldateien auf. Stelle eine intakte Sicherung wieder her oder stelle vor dem Versionswechsel eine Kopie des Tresors in Tauthy 0.6.0 wieder her.",
+    "legacyExportRequired": "Auf diesem Windows-Laufwerk lässt sich die Speicheraktualisierung nicht abschließen. Schließe sie mit Tauthy 0.6.0 auf einem unterstützten lokalen NTFS-Laufwerk ab oder exportiere deine Konten aus einem funktionsfähigen Tresor in v0.6.0 und stelle sie auf einem unterstützten Laufwerk wieder her.",
     "authentication": "Falsches Passwort.",
     "corrupt": "Der Tresor ist nicht lesbar. Stelle eine unabhängige Sicherung wieder her; lösche das Original nicht.",
     "unsupported": "Dieses Tresorformat wird nicht unterstützt.",

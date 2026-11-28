@@ -78,11 +78,18 @@ pub(crate) struct Update {
 fn no_failure(_: &'static str) -> Result<(), TxError> {
   Ok(())
 }
-fn cleanup_error(error: std::io::Error) -> TxError {
-  if error.kind() == std::io::ErrorKind::Unsupported {
-    TxError::Journal(vault_journal::Error::Unsupported)
-  } else {
-    TxError::ReconciliationFailed
+fn cleanup_error(directory: &Path, error: std::io::Error) -> Error {
+  if error.kind() != std::io::ErrorKind::Unsupported {
+    return TxError::ReconciliationFailed.into();
+  }
+  match vault_metadata::inspect(directory) {
+    Err(vault_metadata::Error::LegacyUpgradeRequired) => {
+      Error::Metadata(vault_metadata::Error::LegacyExportRequired)
+    }
+    Err(vault_metadata::Error::LegacyRecoveryRequired) => {
+      Error::Metadata(vault_metadata::Error::LegacyRecoveryRequired)
+    }
+    _ => TxError::Journal(vault_journal::Error::Unsupported).into(),
   }
 }
 
@@ -131,8 +138,8 @@ impl Runtime {
   /// every other operation. Never adopts temporary bytes or changes a journal.
   pub(crate) fn cleanup_temporary_files(&self) -> Result<(), Error> {
     let _state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
-    vault_fs::cleanup_temporary_files(&self.directory).map_err(cleanup_error)?;
-    Ok(())
+    vault_fs::cleanup_temporary_files(&self.directory)
+      .map_err(|error| cleanup_error(&self.directory, error))
   }
 
   /// Directory creation/path selection remains the app's responsibility. No

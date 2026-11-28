@@ -12,7 +12,7 @@ import { vault } from '~/utils/storage'
 import { syncInBackground } from '~/utils/sync'
 import { useLocalStorage } from '~/hooks'
 import { useVaultProtection } from '~/hooks/useVaultProtection'
-import { vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
+import { vaultActionsBlocked, vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
 import { recordDiagnostic } from '~/utils/diagnostics'
 import { AppBarBackContext } from '~/context'
 import AppBar from '~/components/AppBar'
@@ -56,7 +56,7 @@ const Main = () => {
   const [initializationError, setInitializationError] = useState('')
   const [backDisabled, setBackDisabled] = useState(false)
   const [openReset, setOpenReset] = useState(false)
-  const [legacyUpgradeRequired, setLegacyUpgradeRequired] = useState(false)
+  const [actionsBlocked, setActionsBlocked] = useState(false)
 
   const initializeVault = useCallback(
     async (reload = false) => {
@@ -67,7 +67,7 @@ const Main = () => {
 
       setIsLoading(true)
       setInitializationError('')
-      setLegacyUpgradeRequired(false)
+      setActionsBlocked(false)
       recordDiagnostic('vault.init.start')
       let redirecting = false
 
@@ -104,7 +104,7 @@ const Main = () => {
           }
         } catch (recoveryError) {
           console.error('Unable to initialize vault', recoveryError)
-          setLegacyUpgradeRequired(vaultErrorCode(recoveryError) === 'vaultLegacyUpgradeRequired')
+          setActionsBlocked(vaultActionsBlocked(vaultErrorCode(recoveryError)))
           setInitializationError(vaultErrorMessage(recoveryError, translate.current))
         }
       } finally {
@@ -181,7 +181,7 @@ const Main = () => {
               >
                 {t('vaultUi.openFailed')} {initializationError}
               </ErrorAlert>
-              {!legacyUpgradeRequired && (
+              {!actionsBlocked && (
                 <Button color="error" onClick={() => setOpenReset(true)}>
                   {t('security.deleteVault')}
                 </Button>

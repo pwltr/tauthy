@@ -3,15 +3,41 @@ use std::{collections::HashMap, fs};
 
 #[test]
 fn unsupported_cleanup_is_not_a_reconciliation_failure() {
+  let directory = tempfile::tempdir().unwrap();
   assert_eq!(
-    cleanup_error(std::io::ErrorKind::Unsupported.into()),
-    TxError::Journal(vault_journal::Error::Unsupported)
+    cleanup_error(directory.path(), std::io::ErrorKind::Unsupported.into()),
+    Error::Transaction(TxError::Journal(vault_journal::Error::Unsupported))
   );
   for kind in [
     std::io::ErrorKind::InvalidData,
     std::io::ErrorKind::PermissionDenied,
   ] {
-    assert_eq!(cleanup_error(kind.into()), TxError::ReconciliationFailed);
+    assert_eq!(
+      cleanup_error(directory.path(), kind.into()),
+      Error::Transaction(TxError::ReconciliationFailed)
+    );
+  }
+}
+
+#[test]
+fn unsupported_cleanup_reports_legacy_recovery_without_touching_the_source() {
+  use crate::vault_metadata::{Error as MetadataError, PREVIOUS_VAULT_SOURCE};
+  let directory = tempfile::tempdir().unwrap();
+  for (filename, expected) in [
+    (PREVIOUS_VAULT_SOURCE, MetadataError::LegacyExportRequired),
+    (
+      "vault.stronghold.retired",
+      MetadataError::LegacyRecoveryRequired,
+    ),
+  ] {
+    let path = directory.path().join(filename);
+    fs::write(&path, b"legacy bytes").unwrap();
+    assert_eq!(
+      cleanup_error(directory.path(), std::io::ErrorKind::Unsupported.into()),
+      Error::Metadata(expected)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"legacy bytes");
+    fs::remove_file(path).unwrap();
   }
 }
 

@@ -10,7 +10,7 @@ import ResetModal from '~/components/modals/Reset'
 
 import { vault } from '~/utils/storage'
 import { syncInBackground } from '~/utils/sync'
-import { vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
+import { vaultActionsBlocked, vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
 
 const Container = styled('div')`
   display: flex;
@@ -40,7 +40,7 @@ const Unlock = () => {
   const [recoveryError, setRecoveryError] = useState(false)
   const [rotation, setRotation] = useState(false)
   const [replacement, setReplacement] = useState(false)
-  const [legacyUpgradeRequired, setLegacyUpgradeRequired] = useState(false)
+  const [actionsBlocked, setActionsBlocked] = useState(false)
   const [targetPassword, setTargetPassword] = useState('')
   const [openReset, setOpenReset] = useState(false)
   const [isUnlocking, setIsUnlocking] = useState(false)
@@ -51,7 +51,7 @@ const Unlock = () => {
     event: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLElement>,
   ) => {
     event.preventDefault()
-    if (unlockInFlight.current || isCheckingStatus || legacyUpgradeRequired) return
+    if (unlockInFlight.current || isCheckingStatus || actionsBlocked) return
 
     unlockInFlight.current = true
     setIsUnlocking(true)
@@ -77,12 +77,11 @@ const Unlock = () => {
 
       // lock it again in case of wrong status
       await vault.lock().catch(() => undefined)
-      setLegacyUpgradeRequired(vaultErrorCode(err) === 'vaultLegacyUpgradeRequired')
-      setRecoveryError(vaultErrorCode(err) !== 'vaultAuthenticationFailed')
+      const code = vaultErrorCode(err)
+      setActionsBlocked(vaultActionsBlocked(code))
+      setRecoveryError(code !== 'vaultAuthenticationFailed')
       setErrorMessage(
-        vaultErrorCode(err) === 'vaultAuthenticationFailed'
-          ? t('unlock.invalid')
-          : vaultErrorMessage(err, t),
+        code === 'vaultAuthenticationFailed' ? t('unlock.invalid') : vaultErrorMessage(err, t),
       )
 
       setError(true)
@@ -107,8 +106,9 @@ const Unlock = () => {
       .catch((error) => {
         if (!active) return
         setError(true)
-        setLegacyUpgradeRequired(vaultErrorCode(error) === 'vaultLegacyUpgradeRequired')
-        setRecoveryError(vaultErrorCode(error) !== 'vaultAuthenticationFailed')
+        const code = vaultErrorCode(error)
+        setActionsBlocked(vaultActionsBlocked(code))
+        setRecoveryError(code !== 'vaultAuthenticationFailed')
         setErrorMessage(vaultErrorMessage(error, t))
       })
       .finally(() => {
@@ -177,16 +177,16 @@ const Unlock = () => {
           color="primary"
           variant="contained"
           loading={isUnlocking || isCheckingStatus}
-          disabled={legacyUpgradeRequired}
+          disabled={actionsBlocked}
           onClick={onSubmit}
         >
           {t('unlock.unlock')}
         </Button>
       </form>
-      {!legacyUpgradeRequired && ((error && recoveryError) || replacement) && (
+      {!actionsBlocked && ((error && recoveryError) || replacement) && (
         <Button onClick={() => navigate('/vault-recovery')}>{t('vaultUi.replaceTitle')}</Button>
       )}
-      {!legacyUpgradeRequired && error && recoveryError && (
+      {!actionsBlocked && error && recoveryError && (
         <Button color="error" onClick={() => setOpenReset(true)}>
           {t('security.deleteVault')}
         </Button>

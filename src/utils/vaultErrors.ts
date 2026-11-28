@@ -5,10 +5,20 @@ export const vaultErrorCode = (error: unknown): string => {
   return 'vaultTaskFailed'
 }
 
+export const vaultActionsBlocked = (code: string) =>
+  [
+    'vaultLegacyUpgradeRequired',
+    'vaultLegacyRecoveryRequired',
+    'vaultLegacyExportRequired',
+    'vaultUnsupportedDurability',
+  ].includes(code)
+
 export const vaultErrorMessage = (error: unknown, t: (key: string) => string): string => {
   const code = vaultErrorCode(error)
   const groups: Record<string, string> = {
     vaultLegacyUpgradeRequired: 'legacyUpgradeRequired',
+    vaultLegacyRecoveryRequired: 'legacyRecoveryRequired',
+    vaultLegacyExportRequired: 'legacyExportRequired',
     vaultAuthenticationFailed: 'authentication',
     vaultCorrupt: 'corrupt',
     vaultUnsupportedEnvelope: 'unsupported',

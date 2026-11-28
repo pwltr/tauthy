@@ -23,6 +23,8 @@ pub(crate) enum Error {
   MissingVault,
   SourceChanged,
   LegacyUpgradeRequired,
+  LegacyRecoveryRequired,
+  LegacyExportRequired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -148,10 +150,20 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
   }
   // Completed migration journals are the identity record for existing vaults.
   // Incomplete migrations still require the compatible application.
-  if journal
+  if let Some(journal) = journal
     .as_ref()
-    .is_some_and(|j| j.operation == Operation::Migrate && j.phase != Phase::Completed)
+    .filter(|j| j.operation == Operation::Migrate && j.phase != Phase::Completed)
   {
+    if matches!(
+      journal.phase,
+      Phase::MigrationDeferred
+        | Phase::Prepared
+        | Phase::CredentialStageIntent
+        | Phase::CredentialVerified
+    ) && open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?.is_none()
+    {
+      return Err(Error::LegacyRecoveryRequired);
+    }
     return Err(Error::LegacyUpgradeRequired);
   }
   let active = identity_hint(&directory.join("vault.tauthy"))?;
@@ -161,9 +173,15 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
     if active.is_some() {
       return Err(Error::ReconciliationFailed);
     }
-    for name in PREVIOUS_VAULT_FILES {
+    if open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?.is_some() {
+      return Err(Error::LegacyUpgradeRequired);
+    }
+    for name in PREVIOUS_VAULT_FILES
+      .iter()
+      .filter(|name| **name != PREVIOUS_VAULT_SOURCE)
+    {
       if open_regular(&directory.join(name))?.is_some() {
-        return Err(Error::LegacyUpgradeRequired);
+        return Err(Error::LegacyRecoveryRequired);
       }
     }
     for name in ["vault.pending.tauthy", "vault.rollback.tauthy"] {

@@ -292,7 +292,12 @@ fn previous_vault_artifacts_require_an_upgrade_without_changing_files() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(inspect(dir.path()).unwrap().lifecycle, Lifecycle::New);
     write(dir.path(), name, b"previous vault");
-    assert_eq!(inspect(dir.path()), Err(Error::LegacyUpgradeRequired));
+    let expected = if *name == PREVIOUS_VAULT_SOURCE {
+      Error::LegacyUpgradeRequired
+    } else {
+      Error::LegacyRecoveryRequired
+    };
+    assert_eq!(inspect(dir.path()), Err(expected));
     assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"previous vault");
   }
 }
@@ -313,4 +318,22 @@ fn interrupted_migrations_require_an_upgrade_even_with_a_current_envelope() {
   }
   write(dir.path(), "vault.tauthy", b"incomplete encrypted file");
   assert_eq!(inspect(dir.path()), Err(Error::LegacyUpgradeRequired));
+}
+
+#[test]
+fn a_deferred_migration_without_its_source_requires_recovery() {
+  let dir = tempfile::tempdir().unwrap();
+  write(dir.path(), PREVIOUS_VAULT_SOURCE, b"previous vault");
+  journal(
+    dir.path(),
+    &candidate(true),
+    Operation::Migrate,
+    Phase::MigrationDeferred,
+  );
+  fs::rename(
+    dir.path().join(PREVIOUS_VAULT_SOURCE),
+    dir.path().join("vault.stronghold.retired"),
+  )
+  .unwrap();
+  assert_eq!(inspect(dir.path()), Err(Error::LegacyRecoveryRequired));
 }
