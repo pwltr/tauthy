@@ -213,7 +213,10 @@ fn main() {
         };
         let directory = app.path().data_dir()?.join(name);
         std::fs::create_dir_all(&directory)?;
-        app.manage(vault_commands::FileVaultState::new(directory));
+        app.manage(vault_commands::FileVaultState::new(
+          directory,
+          app.handle().clone(),
+        ));
       }
       // Production builds keep account codes out of screenshots and screen sharing.
       // Development and isolated test builds remain capturable for visual QA.

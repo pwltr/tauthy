@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), remove: vi.fn(), sync: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  remove: vi.fn(),
+  sync: vi.fn(),
+}))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
 vi.mock('@tauri-apps/api/path', () => ({
   dataDir: async () => '/test',
   join: async (...parts: string[]) => parts.join('/'),
@@ -20,6 +26,7 @@ describe('file-vault frontend dispatcher', () => {
     mocks.remove.mockReset()
     mocks.sync.mockReset()
     mocks.invoke.mockReset()
+    mocks.listen.mockReset().mockResolvedValue(() => {})
     mocks.invoke.mockImplementation(async (command) => {
       if (command === 'vault_status')
         return { status: 'locked', lifecycle: 'active', protectionHint: 'password' }
@@ -134,6 +141,23 @@ describe('file-vault frontend dispatcher', () => {
       mocks.invoke.mock.calls.filter(([command]) => command === 'vault_save_if_current'),
     ).toHaveLength(1)
     expect(mocks.sync).not.toHaveBeenCalled()
+  })
+
+  it('clears the renderer account session when native code revokes access', async () => {
+    const { vault, VAULT_LOCK_EVENT } = await import('./storage')
+    expect(await vault.checkVault()).toBe('[]')
+    const onLock = vi.fn()
+    window.addEventListener(VAULT_LOCK_EVENT, onLock, { once: true })
+    expect(mocks.listen).toHaveBeenCalledWith(
+      'tauthy://vault-session-revoked',
+      expect.any(Function),
+    )
+    const [, notifyRevoked] = mocks.listen.mock.calls[0]
+    notifyRevoked()
+
+    expect(onLock).toHaveBeenCalledOnce()
+    mocks.invoke.mockRejectedValueOnce({ code: 'vaultLocked' })
+    await expect(vault.checkVault()).rejects.toEqual({ code: 'vaultLocked' })
   })
 
   it('deletes through the journaled backend only; does not remove files or recreate', async () => {

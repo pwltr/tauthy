@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: mocks.t }) }))
 import Edit from '~/components/Edit'
 
 const entry = { uuid: 'faceit', name: 'FaceIt', secret: 'JBSWY3DPEHPK3PXP' }
-const setup = async () => {
+const setup = async (secret = entry.secret) => {
   render(
     <MemoryRouter initialEntries={['/', '/edit/faceit']} initialIndex={1}>
       <Routes>
@@ -30,7 +30,7 @@ const setup = async () => {
       </Routes>
     </MemoryRouter>,
   )
-  await screen.findByDisplayValue(entry.secret)
+  await screen.findByDisplayValue(secret)
 }
 
 describe('account edit safeguards', () => {
@@ -112,6 +112,17 @@ describe('account edit safeguards', () => {
       kind: 'warning',
     })
     expect(mocks.editCode).toHaveBeenCalledWith('faceit', { totp: { period: 60 } })
+  })
+
+  it('saves an ASCII correction to a secret with an invalid Unicode character', async () => {
+    const invalidSecret = entry.secret.replace('S', 'ſ')
+    mocks.getVault.mockResolvedValue([{ ...entry, secret: invalidSecret }])
+    mocks.confirm.mockResolvedValue(true)
+    await setup(invalidSecret)
+    fireEvent.change(screen.getByLabelText('edit.secret'), { target: { value: entry.secret } })
+    fireEvent.click(screen.getByRole('button', { name: 'edit.save' }))
+    await screen.findByText('Codes screen')
+    expect(mocks.editCode).toHaveBeenCalledExactlyOnceWith('faceit', { secret: entry.secret })
   })
 
   it('shows save failure and keeps the editor open', async () => {
