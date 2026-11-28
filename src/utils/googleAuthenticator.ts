@@ -1,5 +1,6 @@
 import jsQR from 'jsqr'
 import type { TotpSettings } from '~/types'
+import { parseImportRows, type ImportRow } from '~/utils/importEntries'
 import { customTotp, DEFAULT_TOTP, parseTotpSettings } from '~/utils/totp'
 
 export type GoogleAccount = { name: string; issuer?: string; secret: string; totp?: TotpSettings }
@@ -8,7 +9,7 @@ export type GoogleTransferPart = {
   batchSize: number
   batchIndex: number
   data: string
-  accounts: GoogleAccount[]
+  accounts: ImportRow<GoogleAccount>[]
 }
 export type GoogleTransfer = {
   batchId: number
@@ -185,7 +186,7 @@ export const parseGoogleMigrationUri = (value: string): GoogleTransferPart => {
     return invalid()
   }
   const reader = new WireReader(bytes)
-  const accounts: GoogleAccount[] = []
+  const accountFields: Uint8Array[] = []
   let version: number | undefined
   let batchSize: number | undefined
   let batchIndex = 0
@@ -196,8 +197,8 @@ export const parseGoogleMigrationUri = (value: string): GoogleTransferPart => {
     const [field, wire] = reader.tag()
     if (field === 1) {
       if (wire !== 2) invalid()
-      if (accounts.length >= MAX_ACCOUNTS) throw Error('importGoogleTooMany')
-      accounts.push(parseAccount(reader.bytesField()))
+      if (accountFields.length >= MAX_ACCOUNTS) throw Error('importGoogleTooMany')
+      accountFields.push(reader.bytesField())
     } else if (field >= 2 && field <= 5) {
       if (wire !== 0 || seen.has(field)) invalid()
       seen.add(field)
@@ -213,7 +214,7 @@ export const parseGoogleMigrationUri = (value: string): GoogleTransferPart => {
 
   if (
     version !== 1 ||
-    !accounts.length ||
+    !accountFields.length ||
     !batchSize ||
     batchSize > MAX_BATCH_SIZE ||
     batchIndex < 0 ||
@@ -221,7 +222,13 @@ export const parseGoogleMigrationUri = (value: string): GoogleTransferPart => {
   ) {
     throw Error('importGoogleInvalidQr')
   }
-  return { batchId, batchSize, batchIndex, data, accounts }
+  return {
+    batchId,
+    batchSize,
+    batchIndex,
+    data,
+    accounts: parseImportRows(accountFields, parseAccount),
+  }
 }
 
 export const addGoogleTransferPart = (
@@ -241,11 +248,14 @@ export const addGoogleTransferPart = (
   return { batchId: part.batchId, batchSize: part.batchSize, parts }
 }
 
-export const completeGoogleTransfer = (transfer: GoogleTransfer): GoogleAccount[] | undefined => {
+export const completeGoogleTransfer = (
+  transfer: GoogleTransfer,
+): ImportRow<GoogleAccount>[] | undefined => {
   if (transfer.parts.size !== transfer.batchSize) return undefined
-  return Array.from({ length: transfer.batchSize }, (_, index) =>
+  const accounts = Array.from({ length: transfer.batchSize }, (_, index) =>
     transfer.parts.get(index),
   ).flatMap((part) => part?.accounts ?? invalid())
+  return accounts.map((row, index) => ({ ...row, position: index + 1 }))
 }
 
 export const scanGoogleQrImage = async (image: Blob): Promise<GoogleTransferPart> => {

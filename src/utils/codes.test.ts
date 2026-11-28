@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VaultEntry } from '~/types'
+import { requireImportEntries } from '~/utils/importEntries'
 import { createOtpAuthUri } from '~/utils/totp'
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -40,15 +41,20 @@ import {
   isEncryptedImport,
   isEncryptedTauthyBackup,
   isEncryptedTwoFasBackup,
-  parseImportedEntries,
+  parseImportedEntries as parseProviderRows,
   parseOtpAuthUri,
-  parseOtpAuthUriList,
+  parseOtpAuthUriList as parseUriRows,
   prepareImport,
   prepareGoogleImport,
   deleteCode,
   restoreCode,
   editCode,
 } from '~/utils/codes'
+
+const parseImportedEntries = (backup: unknown, format: Parameters<typeof parseProviderRows>[1]) =>
+  requireImportEntries(parseProviderRows(backup, format))
+const parseOtpAuthUriList = (text: string) => requireImportEntries(parseUriRows(text))
+const mockCodeValidation = () => invoke.mockResolvedValue({ codes: ['123456'] })
 
 describe('account deletion and restoration', () => {
   const entry = { uuid: 'faceit', name: 'FaceIt', secret: 'JBSWY3DP', group: 'Games', icon: 'svg' }
@@ -98,12 +104,12 @@ describe('Google Authenticator import preview', () => {
   })
 
   it('validates codes and reviews duplicates before changing the vault', async () => {
-    const preview = await prepareGoogleImport([account])
+    const preview = await prepareGoogleImport([{ position: 1, entry: account }])
     expect(preview).toMatchObject({ format: 'google', newCount: 1, duplicateCount: 0 })
     expect(mockVault.save).not.toHaveBeenCalled()
     expect(await commitPreparedImport(preview)).toBe(1)
     mockVault.getVault.mockResolvedValue(preview.entries)
-    const repeat = await prepareGoogleImport([account])
+    const repeat = await prepareGoogleImport([{ position: 1, entry: account }])
     expect(repeat).toMatchObject({ newCount: 0, duplicateCount: 1 })
     expect(await commitPreparedImport(repeat)).toBe(0)
     expect(mockVault.save).toHaveBeenCalledTimes(1)
@@ -111,7 +117,9 @@ describe('Google Authenticator import preview', () => {
 
   it('rejects invalid secrets before showing a preview', async () => {
     invoke.mockResolvedValue({ codes: [null] })
-    await expect(prepareGoogleImport([account])).rejects.toThrow('importFailed')
+    await expect(prepareGoogleImport([{ position: 1, entry: account }])).rejects.toThrow(
+      'importFailed',
+    )
     expect(mockVault.save).not.toHaveBeenCalled()
   })
 })
@@ -423,10 +431,10 @@ describe('Aegis imports', () => {
     )
   })
 
-  it('decrypts, parses, and saves an encrypted Aegis import', async () => {
+  it('decrypts a mixed Aegis backup and saves only supported accounts after review', async () => {
     const backup = { version: 1, header: { slots: [] }, db: 'ciphertext' }
     const file = { text: vi.fn().mockResolvedValue(JSON.stringify(backup)) } as unknown as File
-    invoke.mockResolvedValue({
+    mockCodeValidation().mockResolvedValueOnce({
       version: 3,
       entries: [
         {
@@ -434,23 +442,33 @@ describe('Aegis imports', () => {
           uuid: 'entry-id',
           name: 'alice',
           issuer: 'Example',
-          info: { secret: 'ABC234', algo: 'SHA1', digits: 6, period: 30 },
+          info: { secret: 'JBSWY3DP', algo: 'SHA256', digits: 8, period: 60 },
         },
+        { type: 'hotp', uuid: 'counter-id', name: 'Counter' },
+        null,
       ],
       groups: [],
     })
     mockVault.getVault.mockResolvedValue([])
     mockVault.save.mockResolvedValue(undefined)
 
-    await importFile(file, 'aegis', 'password')
+    const preview = await prepareImport(file, 'aegis', 'password')
 
+    expect(preview.newCount).toBe(1)
+    expect(preview.skipped).toEqual([
+      { position: 2, label: 'Counter', reason: 'unsupportedOtp' },
+      { position: 3, reason: 'invalidEntry' },
+    ])
+    expect(mockVault.save).not.toHaveBeenCalled()
+    expect(await commitPreparedImport(preview)).toBe(1)
     expect(mockVault.save).toHaveBeenCalledWith(
       JSON.stringify([
         {
           uuid: 'entry-id',
           name: 'alice',
           issuer: 'Example',
-          secret: 'ABC234',
+          secret: 'JBSWY3DP',
+          totp: { algorithm: 'SHA256', digits: 8, period: 60 },
         },
       ]),
     )
@@ -594,6 +612,7 @@ describe('Tauthy import and export', () => {
     mockVault.getVault.mockResolvedValue([entry])
     mockVault.save.mockResolvedValue(undefined)
 
+    mockCodeValidation()
     await importFile(file, 'tauthy')
 
     expect(mockVault.save).not.toHaveBeenCalled()
@@ -620,6 +639,7 @@ describe('Tauthy import and export', () => {
     expect(isEncryptedTauthyBackup(envelope)).toBe(true)
     expect(isEncryptedImport(envelope, 'tauthy')).toBe(true)
     await expect(decryptTauthyBackup(envelope, 'backup password')).resolves.toEqual(backup)
+    mockCodeValidation().mockResolvedValueOnce(backup)
     await importFile(file, 'tauthy', 'backup password')
 
     expect(invoke).toHaveBeenCalledWith('decrypt_tauthy_backup', {
@@ -775,15 +795,37 @@ describe('otpauth URI-list imports', () => {
     ])
   })
 
-  it('rejects malformed, unsupported, or invalid-secret lines without a partial import', async () => {
+  it('reviews malformed, unsupported, and invalid-secret lines alongside valid accounts', async () => {
     mockVault.getVault.mockResolvedValue([])
-    for (const badLine of [
+    invoke.mockResolvedValueOnce({ codes: ['123456', null] })
+    const contents = [
+      first,
+      '',
       'not a URI',
       'otpauth://hotp/Other:bob?secret=ABC234',
-      'otpauth://totp/Other:bob?secret=BAD!&issuer=Other',
-    ]) {
-      await expect(prepareImport(file(`${first}\n${badLine}`), 'otpauth')).rejects.toThrow()
-    }
+      'otpauth://totp/Other:bob?secret=BAD!',
+      second,
+    ].join('\n')
+    const preview = await prepareImport(file(contents), 'otpauth')
+
+    expect(preview.newCount).toBe(1)
+    expect(preview.skipped).toEqual([
+      { position: 3, reason: 'invalidEntry' },
+      { position: 4, label: 'Other:bob', reason: 'unsupportedOtp' },
+      { position: 5, label: 'Other:bob', reason: 'invalidSecret' },
+      { position: 6, label: 'bob', reason: 'invalidSecret' },
+    ])
+    expect(mockVault.save).not.toHaveBeenCalled()
+    expect(await commitPreparedImport(preview)).toBe(1)
+    expect(JSON.parse(mockVault.save.mock.calls[0][0])).toMatchObject([{ name: 'alice' }])
+  })
+
+  it('fails the entire import when code validation returns an incomplete response', async () => {
+    invoke.mockResolvedValueOnce({ codes: ['123456'] })
+    await expect(prepareImport(file(`${first}\n${second}`), 'otpauth')).rejects.toThrow(
+      'importFailed',
+    )
+    expect(mockVault.getVault).not.toHaveBeenCalled()
     expect(mockVault.save).not.toHaveBeenCalled()
   })
 
@@ -836,6 +878,7 @@ describe('otpauth URI-list imports', () => {
         newCount: 1,
         duplicateCount: 0,
         duplicateIndices: [],
+        skipped: [],
       }),
     ).toBe(0)
     expect(mockVault.save).not.toHaveBeenCalled()
@@ -891,6 +934,7 @@ describe('shared import review', () => {
 
   beforeEach(() => {
     invoke.mockReset()
+    mockCodeValidation()
     mockVault.getVault.mockReset()
     mockVault.save.mockReset()
     mockVault.getVault.mockResolvedValue([])
@@ -945,7 +989,7 @@ describe('shared import review', () => {
 
   it('decrypts a protected Tauthy backup before review without saving', async () => {
     const encrypted = { format: 'tauthy-backup-encrypted', version: 1 }
-    invoke.mockResolvedValue(backupCases[3][1])
+    mockCodeValidation().mockResolvedValueOnce(backupCases[3][1])
     await expect(prepareImport(file(encrypted), 'tauthy')).rejects.toThrowError(
       'importPasswordRequired',
     )
@@ -1024,7 +1068,7 @@ describe('2FAS imports', () => {
       size: 100,
       text: vi.fn().mockResolvedValue(JSON.stringify(backup)),
     } as unknown as File
-    invoke.mockResolvedValue({
+    mockCodeValidation().mockResolvedValueOnce({
       services: [
         {
           name: 'Dropbox',
@@ -1067,9 +1111,9 @@ describe('2FAS imports', () => {
     expect(largeFile.text).not.toHaveBeenCalled()
   })
 
-  it('rejects the whole backup when an entry would generate the wrong code', () => {
-    expect(() =>
-      parseImportedEntries(
+  it('skips a HOTP entry without discarding a valid TOTP entry', () => {
+    expect(
+      parseProviderRows(
         {
           services: [
             {
@@ -1086,7 +1130,10 @@ describe('2FAS imports', () => {
         },
         '2fas',
       ),
-    ).toThrowError('importUnsupportedOtp')
+    ).toMatchObject([
+      { position: 1, entry: { name: 'Supported' } },
+      { position: 2, label: 'Unsupported', reason: 'unsupportedOtp' },
+    ])
   })
 
   it('rejects inconsistent linked and stored secrets', () => {

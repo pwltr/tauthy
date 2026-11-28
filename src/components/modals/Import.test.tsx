@@ -33,11 +33,14 @@ vi.mock('react-hot-toast', () => ({
 vi.mock('~/utils/diagnostics', () => ({ recordDiagnostic: mocks.recordDiagnostic }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { total?: number; shortcut?: string }) =>
+    t: (
+      key: string,
+      options?: { total?: number; shortcut?: string; position?: number; label?: string },
+    ) =>
       options?.total !== undefined
         ? `${key}: ${options.total}`
-        : options?.shortcut
-          ? `${key}: ${options.shortcut}`
+        : options?.shortcut || options?.position || options?.label
+          ? `${key}: ${options.shortcut || options.position || options.label}`
           : key === 'import.googlePasteControl'
             ? 'Ctrl+V'
             : key,
@@ -108,6 +111,7 @@ describe('import review', () => {
       newCount: 1,
       duplicateCount: 1,
       duplicateIndices: [0],
+      skipped: [],
     }))
     mocks.commitPreparedImport.mockResolvedValue(1)
     mocks.prepareGoogleImport.mockImplementation(async () => ({
@@ -117,6 +121,7 @@ describe('import review', () => {
       newCount: 2,
       duplicateCount: 0,
       duplicateIndices: [],
+      skipped: [],
     }))
   })
 
@@ -169,14 +174,14 @@ describe('import review', () => {
         batchSize: 2,
         batchIndex: 0,
         data: 'first',
-        accounts: [{ name: 'alice', secret: 'JBSWY3DP' }],
+        accounts: [{ position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } }],
       })
       .mockResolvedValueOnce({
         batchId: 123,
         batchSize: 2,
         batchIndex: 1,
         data: 'second',
-        accounts: [{ name: 'bob', secret: 'MZXW6YTB' }],
+        accounts: [{ position: 1, entry: { name: 'bob', secret: 'MZXW6YTB' } }],
       })
 
     fireEvent.change(input, { target: { files: [first] } })
@@ -185,8 +190,8 @@ describe('import review', () => {
     fireEvent.change(input, { target: { files: [second] } })
     expect(await screen.findByText('alice')).toBeInTheDocument()
     expect(mocks.prepareGoogleImport).toHaveBeenCalledWith([
-      { name: 'alice', secret: 'JBSWY3DP' },
-      { name: 'bob', secret: 'MZXW6YTB' },
+      { position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } },
+      { position: 2, entry: { name: 'bob', secret: 'MZXW6YTB' } },
     ])
     expect(mocks.commitPreparedImport).not.toHaveBeenCalled()
   })
@@ -201,7 +206,7 @@ describe('import review', () => {
       batchSize: 1,
       batchIndex: 0,
       data: 'single',
-      accounts: [{ name: 'alice', secret: 'JBSWY3DP' }],
+      accounts: [{ position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } }],
     })
 
     fireEvent.paste(window, {
@@ -224,14 +229,14 @@ describe('import review', () => {
         batchSize: 2,
         batchIndex: 0,
         data: 'first',
-        accounts: [{ name: 'alice', secret: 'JBSWY3DP' }],
+        accounts: [{ position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } }],
       })
       .mockResolvedValueOnce({
         batchId: 456,
         batchSize: 2,
         batchIndex: 1,
         data: 'foreign',
-        accounts: [{ name: 'bob', secret: 'MZXW6YTB' }],
+        accounts: [{ position: 1, entry: { name: 'bob', secret: 'MZXW6YTB' } }],
       })
 
     fireEvent.change(input, { target: { files: [image] } })
@@ -351,6 +356,7 @@ describe('import review', () => {
       newCount: 25,
       duplicateCount: 0,
       duplicateIndices: [],
+      skipped: [],
     })
     const { container } = renderImport()
     chooseFile('import.otpAuth')
@@ -363,6 +369,38 @@ describe('import review', () => {
     expect(screen.queryByText('modals.importPreviewNext')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'modals.cancel' })).toHaveClass('MuiButton-outlined')
     expect(screen.getByRole('button', { name: 'modals.import' })).toHaveClass('MuiButton-contained')
+  })
+
+  it('shows names, positions, and reasons for skipped entries and can import the rest', async () => {
+    const preview = {
+      format: 'aegis',
+      sourceName: 'accounts.txt',
+      entries,
+      newCount: 1,
+      duplicateCount: 1,
+      duplicateIndices: [0],
+      skipped: [
+        { position: 2, label: 'Counter', reason: 'unsupportedOtp' },
+        { position: 4, reason: 'invalidSecret' },
+      ],
+    }
+    mocks.prepareImport.mockResolvedValueOnce(preview)
+    renderImport()
+    chooseFile('Aegis')
+
+    expect(await screen.findByText('modals.importPreviewSkipped: 2')).toBeInTheDocument()
+    expect(screen.getByText('modals.importPreviewTotal: 4')).toBeInTheDocument()
+    expect(screen.getByText('modals.importPreviewNew: 1')).toBeInTheDocument()
+    expect(screen.getByText('modals.importPreviewDuplicates: 1')).toBeInTheDocument()
+    expect(screen.getByText('modals.importPreviewNamedEntry: Counter')).toBeInTheDocument()
+    expect(screen.getByText('modals.importSkippedUnsupportedOtp')).toBeInTheDocument()
+    expect(screen.getByText('modals.importPreviewEntry: 4')).toBeInTheDocument()
+    expect(screen.getByText('modals.importSkippedInvalidSecret')).toBeInTheDocument()
+    expect(mocks.commitPreparedImport).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'modals.import' }))
+    expect(await screen.findByText('Home')).toBeInTheDocument()
+    expect(mocks.commitPreparedImport).toHaveBeenCalledExactlyOnceWith(preview)
   })
 
   it('returns to import options when review is opened without a prepared file', async () => {

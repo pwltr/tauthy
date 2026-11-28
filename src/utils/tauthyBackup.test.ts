@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { createTauthyBackup, mergeTauthyImport, parseTauthyBackup } from '~/utils/tauthyBackup'
+import {
+  createTauthyBackup,
+  mergeTauthyImport,
+  parseTauthyBackup as parseBackupRows,
+} from '~/utils/tauthyBackup'
+import { requireImportEntries } from '~/utils/importEntries'
 import type { VaultEntry } from '~/types'
+
+const parseTauthyBackup = (backup: unknown) => requireImportEntries(parseBackupRows(backup))
 
 const iconBase64 = 'PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg=='
 
@@ -114,12 +121,17 @@ describe('Tauthy backup format', () => {
   })
 
   it.each(['not base64', 'PHN2Zy', 'A'.repeat(512 * 1024 + 4)])(
-    'rejects invalid or oversized embedded icons',
+    'skips the row with an invalid or oversized embedded icon',
     (base64) => {
       const backup = createTauthyBackup(entries)
       backup.entries[0].icon = { mimeType: 'image/svg+xml', base64 }
 
-      expect(() => parseTauthyBackup(backup)).toThrowError('importFailed')
+      expect(parseBackupRows(backup)[0]).toEqual({
+        position: 1,
+        label: entries[0].name,
+        reason: 'invalidEntry',
+      })
+      expect(parseTauthyBackup(backup)).toEqual([entries[1]])
     },
   )
 

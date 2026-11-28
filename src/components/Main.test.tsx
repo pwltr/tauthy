@@ -116,6 +116,7 @@ describe('vault initialization', () => {
       newCount: 1,
       duplicateCount: 0,
       duplicateIndices: [],
+      skipped: [],
     })
     render(
       <MemoryRouter initialEntries={['/import']}>

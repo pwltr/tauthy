@@ -8,6 +8,14 @@ import { createTauthyBackup, mergeTauthyImport, parseTauthyBackup } from '~/util
 import { generateUUID } from '~/utils'
 import { recordBackupExport } from '~/utils/backupStatus'
 import type { GoogleAccount } from '~/utils/googleAuthenticator'
+import {
+  importEntryLabel,
+  isParsedImportRow,
+  parseImportRows,
+  requireImportEntries,
+  type ImportRow,
+  type SkippedImportEntry,
+} from '~/utils/importEntries'
 import { customTotp, DEFAULT_TOTP, normalizeTotpSecret, parseTotpSettings } from '~/utils/totp'
 import type {
   AccountChanges,
@@ -38,6 +46,7 @@ export type ImportPreview = {
   newCount: number
   duplicateCount: number
   duplicateIndices: number[]
+  skipped: SkippedImportEntry[]
 }
 
 const MAX_OTP_AUTH_FILE_SIZE = 1024 * 1024
@@ -195,9 +204,8 @@ export const parseOtpAuthUri = (value: string): VaultEntry => {
     throw Error('importFailed')
   }
 
-  if (uri.protocol !== 'otpauth:' || uri.hostname.toLowerCase() !== 'totp') {
-    throw Error('importUnsupportedOtp')
-  }
+  if (uri.protocol !== 'otpauth:') throw Error('importFailed')
+  if (uri.hostname.toLowerCase() !== 'totp') throw Error('importUnsupportedOtp')
 
   const secret = uri.searchParams.get('secret')?.trim()
   const label = decodeOtpLabel(uri.pathname).trim()
@@ -226,18 +234,34 @@ export const parseOtpAuthUri = (value: string): VaultEntry => {
   }
 }
 
-export const parseOtpAuthUriList = (text: string): VaultEntry[] => {
+const otpAuthLabel = (value: string) => {
+  try {
+    const uri = new URL(value)
+    return uri.protocol === 'otpauth:' ? decodeOtpLabel(uri.pathname) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const checkImportSecret = (secret: string) => {
+  if (!/^[A-Z2-7]+$/.test(normalizedSecret(secret))) throw Error('importInvalidSecret')
+}
+
+export const parseOtpAuthUriList = (text: string): ImportRow<VaultEntry>[] => {
   const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
-  const entries = lines
-    .filter((line) => line.trim())
-    .map((line) => {
+  if (lines.filter((line) => line.trim()).length > MAX_OTP_AUTH_ENTRIES) {
+    throw Error('importOtpAuthTooMany')
+  }
+  return parseImportRows(
+    lines,
+    (line) => {
+      if (!line.trim()) return undefined
       const entry = parseOtpAuthUri(line.trim())
-      if (!/^[A-Z2-7]+$/.test(normalizedSecret(entry.secret))) throw Error('importFailed')
+      checkImportSecret(entry.secret)
       return entry
-    })
-  if (entries.length === 0) throw Error('importFailed')
-  if (entries.length > MAX_OTP_AUTH_ENTRIES) throw Error('importOtpAuthTooMany')
-  return entries
+    },
+    otpAuthLabel,
+  )
 }
 
 const importEntryKey = (entry: VaultEntry) =>
@@ -255,23 +279,40 @@ const importEntryKey = (entry: VaultEntry) =>
 const totpArguments = (entries: Pick<VaultEntry, 'secret' | 'totp'>[]) =>
   entries.map(({ secret, totp }) => (totp ? { secret, totp } : secret))
 
-const validateOtpAuthEntries = async (entries: VaultEntry[]) => {
+const validateOtpAuthEntries = async (rows: ImportRow<VaultEntry>[]) => {
+  const validRows = rows.filter(isParsedImportRow)
+  if (!validRows.length) return rows
+  let generated: GeneratedTOTPs
   try {
-    const { codes } = await invoke<GeneratedTOTPs>('generate_totps', {
-      arguments: totpArguments(entries),
+    generated = await invoke<GeneratedTOTPs>('generate_totps', {
+      arguments: totpArguments(validRows.map(({ entry }) => entry)),
     })
-    if (codes.length !== entries.length || codes.some((code) => code === null)) {
-      throw Error('importFailed')
-    }
   } catch {
     throw Error('importFailed')
   }
-  return entries
+  const codes = generated?.codes
+  if (
+    !Array.isArray(codes) ||
+    codes.length !== validRows.length ||
+    codes.some((code) => code !== null && typeof code !== 'string')
+  ) {
+    throw Error('importFailed')
+  }
+
+  let codeIndex = 0
+  return rows.map<ImportRow<VaultEntry>>((row) => {
+    if (!isParsedImportRow(row) || codes[codeIndex++] !== null) return row
+    return {
+      position: row.position,
+      label: importEntryLabel(row.entry.name),
+      reason: 'invalidSecret',
+    }
+  })
 }
 
 const parseOtpAuthImport = async (file: File) => {
   if (file.size > MAX_OTP_AUTH_FILE_SIZE) throw Error('importOtpAuthTooLarge')
-  return validateOtpAuthEntries(parseOtpAuthUriList(await file.text()))
+  return parseOtpAuthUriList(await file.text())
 }
 
 const planImport = (current: VaultEntry[], imported: VaultEntry[], format: ImportFormat) => {
@@ -303,8 +344,21 @@ const planImport = (current: VaultEntry[], imported: VaultEntry[], format: Impor
 }
 
 const twoFasServiceToUri = (service: TwoFasService) => {
-  const otp = service.otp
-  if (!otp || !service.secret?.trim()) {
+  const otp = service?.otp
+  if (
+    !otp ||
+    typeof otp !== 'object' ||
+    Array.isArray(otp) ||
+    typeof service.secret !== 'string' ||
+    !service.secret.trim() ||
+    [service.name, otp.tokenType, otp.link, otp.issuer, otp.account, otp.label].some(
+      (field) => field != null && typeof field !== 'string',
+    ) ||
+    (otp.algorithm != null && typeof otp.algorithm !== 'string') ||
+    [otp.digits, otp.period].some(
+      (field) => field != null && typeof field !== 'number' && typeof field !== 'string',
+    )
+  ) {
     throw Error('importFailed')
   }
 
@@ -333,7 +387,12 @@ const twoFasServiceToUri = (service: TwoFasService) => {
     throw Error('importFailed')
   }
 
-  const uri = new URL(`otpauth://totp/${encodeURIComponent(account)}`)
+  let uri: URL
+  try {
+    uri = new URL(`otpauth://totp/${encodeURIComponent(account)}`)
+  } catch {
+    throw Error('importFailed')
+  }
   uri.searchParams.set('secret', service.secret.trim())
   if (issuer) uri.searchParams.set('issuer', issuer)
   uri.searchParams.set('algorithm', otp.algorithm ?? 'SHA1')
@@ -342,51 +401,56 @@ const twoFasServiceToUri = (service: TwoFasService) => {
   return uri.toString()
 }
 
-export const parseImportedEntries = (json: unknown, format: ImportFormat): VaultEntry[] => {
-  let importedEntries: VaultEntry[] = []
-
+export const parseImportedEntries = (
+  json: unknown,
+  format: ImportFormat,
+): ImportRow<VaultEntry>[] => {
   if (format === 'andotp') {
     if (!Array.isArray(json)) throw Error('importFailed')
     if (json.length > MAX_OTP_AUTH_ENTRIES) throw Error('importOtpAuthTooMany')
-    importedEntries = json.map((entry) => {
-      if (
-        typeof entry?.secret !== 'string' ||
-        typeof entry?.label !== 'string' ||
-        !entry.label.trim() ||
-        (entry.issuer !== undefined && typeof entry.issuer !== 'string')
-      ) {
-        throw Error('importFailed')
-      }
-      // Older andOTP backups omit these fields and use the standard TOTP defaults.
-      // Explicit nonstandard settings must never be silently changed.
-      const type = entry.type === undefined ? 'TOTP' : entry.type
-      if (typeof type !== 'string' || type.toUpperCase() !== 'TOTP') {
-        throw Error('importUnsupportedOtp')
-      }
-      const secret = normalizedSecret(entry.secret)
-      if (!/^[A-Z2-7]+$/.test(secret)) throw Error('importFailed')
-      let name = entry.label.trim()
-      let issuer = entry.issuer?.trim()
-      // Before issuer became a separate field, andOTP used "Issuer - Label".
-      if (entry.issuer === undefined) {
-        const separator = name.indexOf(' - ')
-        if (separator > 0) {
-          issuer = name.slice(0, separator).trim()
-          name = name.slice(separator + 3).trim() || issuer
+    return parseImportRows(
+      json,
+      (entry) => {
+        if (
+          typeof entry?.secret !== 'string' ||
+          typeof entry?.label !== 'string' ||
+          !entry.label.trim() ||
+          (entry.issuer !== undefined && typeof entry.issuer !== 'string')
+        ) {
+          throw Error('importFailed')
         }
-      }
-      return {
-        uuid: generateUUID(),
-        name,
-        issuer: issuer || undefined,
-        secret,
-        ...importedTotp(
-          entry.algorithm === undefined ? 'SHA1' : entry.algorithm,
-          entry.digits === undefined ? 6 : entry.digits,
-          entry.period === undefined ? 30 : entry.period,
-        ),
-      }
-    })
+        // Older andOTP backups omit these fields and use the standard TOTP defaults.
+        // Explicit nonstandard settings must never be silently changed.
+        const type = entry.type === undefined ? 'TOTP' : entry.type
+        if (typeof type !== 'string' || type.toUpperCase() !== 'TOTP') {
+          throw Error('importUnsupportedOtp')
+        }
+        const secret = normalizedSecret(entry.secret)
+        checkImportSecret(secret)
+        let name = entry.label.trim()
+        let issuer = entry.issuer?.trim()
+        // Before issuer became a separate field, andOTP used "Issuer - Label".
+        if (entry.issuer === undefined) {
+          const separator = name.indexOf(' - ')
+          if (separator > 0) {
+            issuer = name.slice(0, separator).trim()
+            name = name.slice(separator + 3).trim() || issuer
+          }
+        }
+        return {
+          uuid: generateUUID(),
+          name,
+          issuer: issuer || undefined,
+          secret,
+          ...importedTotp(
+            entry.algorithm === undefined ? 'SHA1' : entry.algorithm,
+            entry.digits === undefined ? 6 : entry.digits,
+            entry.period === undefined ? 30 : entry.period,
+          ),
+        }
+      },
+      (entry) => entry?.label,
+    )
   }
 
   if (format === 'bitwarden') {
@@ -394,38 +458,49 @@ export const parseImportedEntries = (json: unknown, format: ImportFormat): Vault
     if (backup?.encrypted !== false) throw Error('importEncryptedUnsupported')
     if (!Array.isArray(backup.items)) throw Error('importFailed')
     // Password Manager exports contain unrelated credentials. Only extract TOTPs.
-    importedEntries = backup.items.flatMap((item) => {
+    const hasTotp = (item: { login?: { totp?: unknown } } | null) => {
       const totp = item?.login?.totp
-      if (totp === undefined || totp === null || totp === '') return []
-      if (typeof totp !== 'string' || typeof item.name !== 'string' || !item.name.trim()) {
-        throw Error('importFailed')
-      }
-      const secret = normalizedSecret(totp)
-      const entry = /^[A-Z2-7]+$/.test(secret)
-        ? { uuid: generateUUID(), name: item.name.trim(), secret }
-        : parseOtpAuthUri(totp.trim())
-      return [{ ...entry, name: item.name.trim() }]
-    })
+      return totp != null && totp !== ''
+    }
+    if (backup.items.filter(hasTotp).length > MAX_OTP_AUTH_ENTRIES) {
+      throw Error('importOtpAuthTooMany')
+    }
+    return parseImportRows(
+      backup.items,
+      (item) => {
+        if (!hasTotp(item)) return undefined
+        const totp = item.login.totp
+        if (typeof totp !== 'string' || typeof item.name !== 'string' || !item.name.trim()) {
+          throw Error('importFailed')
+        }
+        const secret = normalizedSecret(totp)
+        const entry = /^[A-Z2-7]+$/.test(secret)
+          ? { uuid: generateUUID(), name: item.name.trim(), secret }
+          : parseOtpAuthUri(totp.trim())
+        checkImportSecret(entry.secret)
+        return { ...entry, name: item.name.trim() }
+      },
+      (item) => item?.name,
+    )
   }
 
   if (format === 'proton') {
     const backup = json as { version?: unknown; entries?: unknown }
     if (backup?.version !== 1) throw Error('importEncryptedUnsupported')
     if (!Array.isArray(backup.entries)) throw Error('importFailed')
-    importedEntries = backup.entries.map((item) => {
-      if (typeof item?.content?.uri !== 'string') throw Error('importFailed')
-      const entry = parseOtpAuthUri(item.content.uri)
-      const name = item.content.name
-      if (name !== undefined && typeof name !== 'string') throw Error('importFailed')
-      return { ...entry, name: name?.trim() || entry.name }
-    })
-  }
-
-  if (format === 'bitwarden' || format === 'proton') {
-    if (importedEntries.length > MAX_OTP_AUTH_ENTRIES) throw Error('importOtpAuthTooMany')
-    if (importedEntries.some((entry) => !/^[A-Z2-7]+$/.test(normalizedSecret(entry.secret)))) {
-      throw Error('importFailed')
-    }
+    if (backup.entries.length > MAX_OTP_AUTH_ENTRIES) throw Error('importOtpAuthTooMany')
+    return parseImportRows(
+      backup.entries,
+      (item) => {
+        if (typeof item?.content?.uri !== 'string') throw Error('importFailed')
+        const entry = parseOtpAuthUri(item.content.uri)
+        checkImportSecret(entry.secret)
+        const name = item.content.name
+        if (name !== undefined && typeof name !== 'string') throw Error('importFailed')
+        return { ...entry, name: name?.trim() || entry.name }
+      },
+      (item) => item?.content?.name,
+    )
   }
 
   if (format === '2fas') {
@@ -443,20 +518,25 @@ export const parseImportedEntries = (json: unknown, format: ImportFormat): Vault
         .map((group) => [group.id as string, group.name as string]),
     )
 
-    importedEntries = backup.services.map((service) => {
-      const entry = parseOtpAuthUri(twoFasServiceToUri(service))
-      if (
-        typeof service.secret !== 'string' ||
-        normalizedSecret(entry.secret) !== normalizedSecret(service.secret)
-      ) {
-        throw Error('importFailed')
-      }
+    return parseImportRows(
+      backup.services,
+      (service) => {
+        const entry = parseOtpAuthUri(twoFasServiceToUri(service))
+        if (
+          typeof service.secret !== 'string' ||
+          normalizedSecret(entry.secret) !== normalizedSecret(service.secret)
+        ) {
+          throw Error('importFailed')
+        }
+        checkImportSecret(entry.secret)
 
-      return {
-        ...entry,
-        group: service.groupId ? groupNames.get(service.groupId) : undefined,
-      }
-    })
+        return {
+          ...entry,
+          group: service.groupId ? groupNames.get(service.groupId) : undefined,
+        }
+      },
+      (service) => service?.name || service?.otp?.account,
+    )
   }
 
   if (format === 'aegis') {
@@ -475,42 +555,69 @@ export const parseImportedEntries = (json: unknown, format: ImportFormat): Vault
         .filter((group) => typeof group?.uuid === 'string' && typeof group?.name === 'string')
         .map((group) => [group.uuid as string, group.name as string]),
     )
-    importedEntries = entries.map((entry) => {
-      if (entry.type !== 'totp' || !entry.info) throw Error('importUnsupportedOtp')
-      const currentGroup = entry.groups?.map((group) => groupNames.get(group)).find(Boolean)
-      return {
-        uuid: entry.uuid,
-        name: entry.name,
-        issuer: entry.issuer,
-        group: currentGroup || entry.group,
-        secret: entry.info.secret,
-        icon: entry.icon,
-        ...importedTotp(entry.info.algo, entry.info.digits, entry.info.period),
-      }
-    })
+    return parseImportRows(
+      entries,
+      (entry) => {
+        if (typeof entry?.type !== 'string') throw Error('importFailed')
+        if (entry.type !== 'totp') throw Error('importUnsupportedOtp')
+        if (
+          typeof entry.info?.secret !== 'string' ||
+          typeof entry.uuid !== 'string' ||
+          !entry.uuid.trim() ||
+          typeof entry.name !== 'string' ||
+          [entry.issuer, entry.group, entry.icon].some(
+            (field) => field != null && typeof field !== 'string',
+          ) ||
+          (entry.groups != null && !Array.isArray(entry.groups))
+        ) {
+          throw Error('importFailed')
+        }
+        checkImportSecret(entry.info.secret)
+        const currentGroup = entry.groups?.map((group) => groupNames.get(group)).find(Boolean)
+        return {
+          uuid: entry.uuid,
+          name: entry.name,
+          issuer: entry.issuer ?? undefined,
+          group: currentGroup || entry.group || undefined,
+          secret: entry.info.secret,
+          icon: entry.icon ?? undefined,
+          ...importedTotp(entry.info.algo, entry.info.digits, entry.info.period),
+        }
+      },
+      (entry) => entry?.name,
+    )
   }
 
   if (format === 'authy') {
     if (!Array.isArray(json)) throw Error('importFailed')
     const entries = json as AuthyEntry[]
-    importedEntries = entries.map(({ name, secret, uri }) => {
-      if (typeof name !== 'string' || typeof secret !== 'string') throw Error('importFailed')
-      if (!uri) return { uuid: generateUUID(), name, secret }
-      const account = parseOtpAuthUri(uri)
-      if (normalizedSecret(account.secret) !== normalizedSecret(secret)) throw Error('importFailed')
-      return { ...account, name, secret }
-    })
+    return parseImportRows(
+      entries,
+      (entry) => {
+        if (
+          typeof entry?.name !== 'string' ||
+          typeof entry.secret !== 'string' ||
+          (entry.uri != null && typeof entry.uri !== 'string')
+        ) {
+          throw Error('importFailed')
+        }
+        const { name, secret, uri } = entry
+        checkImportSecret(secret)
+        if (!uri) return { uuid: generateUUID(), name, secret }
+        const account = parseOtpAuthUri(uri)
+        if (normalizedSecret(account.secret) !== normalizedSecret(secret))
+          throw Error('importFailed')
+        return { ...account, name, secret }
+      },
+      (entry) => entry?.name,
+    )
   }
 
   if (format === 'tauthy') {
-    importedEntries = parseTauthyBackup(json)
+    return parseTauthyBackup(json)
   }
 
-  if (importedEntries.length === 0) {
-    throw Error('importFailed')
-  }
-
-  return importedEntries
+  throw Error('importFailed')
 }
 
 export const generateTOTPs = async (entries: Pick<VaultEntry, 'secret' | 'totp'>[]) => {
@@ -586,8 +693,7 @@ const parseImportFile = async (file: File, format: ImportFormat, password?: stri
   try {
     const text = await file.text()
     json = JSON.parse(text)
-  } catch (err) {
-    console.error('error when trying to parse json:', err)
+  } catch {
     throw Error('importFailed')
   }
 
@@ -600,26 +706,27 @@ const parseImportFile = async (file: File, format: ImportFormat, password?: stri
 
   if (format === 'ente') {
     if (typeof json !== 'string') throw Error('importEncryptedUnsupported')
-    return validateOtpAuthEntries(parseOtpAuthUriList(json))
+    return parseOtpAuthUriList(json)
   }
 
-  const entries = parseImportedEntries(json, format)
-  return format === 'bitwarden' || format === 'proton' || format === 'andotp'
-    ? validateOtpAuthEntries(entries)
-    : entries
+  return parseImportedEntries(json, format)
 }
 
 const previewImportedEntries = async (
-  entries: VaultEntry[],
+  rows: ImportRow<VaultEntry>[],
   format: ImportFormat,
   sourceName: string,
 ): Promise<ImportPreview> => {
+  const validated = await validateOtpAuthEntries(rows)
+  const entries = requireImportEntries(validated)
+  const skipped = validated.filter((row): row is SkippedImportEntry => !isParsedImportRow(row))
   const currentVault = await vault.getVault()
   const { duplicateIndices } = planImport(currentVault, entries, format)
   return {
     format,
     sourceName,
     entries,
+    skipped,
     newCount: entries.length - duplicateIndices.length,
     duplicateCount: duplicateIndices.length,
     duplicateIndices,
@@ -633,16 +740,16 @@ export const prepareImport = async (
 ): Promise<ImportPreview> =>
   previewImportedEntries(await parseImportFile(file, format, password), format, file.name)
 
-export const prepareGoogleImport = async (accounts: GoogleAccount[]): Promise<ImportPreview> => {
+export const prepareGoogleImport = async (
+  accounts: ImportRow<GoogleAccount>[],
+): Promise<ImportPreview> => {
   if (!accounts.length || accounts.length > MAX_OTP_AUTH_ENTRIES) {
     throw Error('importGoogleTooMany')
   }
-  const entries = accounts.map((account) => ({ ...account, uuid: generateUUID() }))
-  return previewImportedEntries(
-    await validateOtpAuthEntries(entries),
-    'google',
-    'Google Authenticator',
+  const rows = accounts.map((row) =>
+    isParsedImportRow(row) ? { ...row, entry: { ...row.entry, uuid: generateUUID() } } : row,
   )
+  return previewImportedEntries(rows, 'google', 'Google Authenticator')
 }
 
 export const commitPreparedImport = (preview: ImportPreview) =>
