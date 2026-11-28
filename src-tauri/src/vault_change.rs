@@ -2,17 +2,7 @@
 use super::*;
 
 pub(super) const ROLLBACK: &str = "vault.rollback.tauthy";
-pub(super) const LOCAL_ARTIFACTS: &[&str] = &[
-  ACTIVE,
-  STAGED,
-  ROLLBACK,
-  LEGACY,
-  RETIRED,
-  "vault.stronghold.backup",
-  "vault.stronghold.v2-backup",
-  "vault.stronghold.migrating",
-  "vault.stronghold.password-migrating",
-];
+pub(super) const LOCAL_ARTIFACTS: &[&str] = &[ACTIVE, STAGED, ROLLBACK];
 
 impl Coordinator<'_> {
   fn committed_source(&self, source: &Vault) -> Result<Journal, Error> {
@@ -55,12 +45,16 @@ impl Coordinator<'_> {
     {
       return Err(Error::IdentityMismatch);
     }
-    for name in [STAGED, ROLLBACK, LEGACY] {
+    for name in [
+      STAGED,
+      ROLLBACK,
+      crate::vault_metadata::PREVIOUS_VAULT_SOURCE,
+    ] {
       if regular_file(&self.directory.join(name))? {
         return Err(Error::Conflict);
       }
     }
-    let mut journal = self.new_journal(identity(target), None)?;
+    let mut journal = self.new_journal(identity(target))?;
     journal.operation = if replacement {
       Operation::Replace
     } else {
@@ -356,8 +350,6 @@ impl Coordinator<'_> {
     self.sync()?;
     self.cleanup_stage(&vault)?;
     self.advance(&mut journal, Phase::Completed)?;
-    // Retired Stronghold stays in its non-migrating filename, including foreign
-    // replacement. It is an incumbent recovery snapshot, never a new source.
     Ok(vault)
   }
 
@@ -371,6 +363,9 @@ impl Coordinator<'_> {
     let previous = self.load()?;
     if previous.operation == Operation::Delete {
       return self.resume_delete();
+    }
+    if previous.operation == Operation::Migrate && previous.phase != Phase::Completed {
+      return Err(Error::ReconciliationFailed);
     }
     // Also permits explicit abandonment of an interrupted transaction. Capture
     // both selectors before replacing its journal, even if one file is missing.
@@ -425,7 +420,7 @@ impl Coordinator<'_> {
     }
     for name in LOCAL_ARTIFACTS
       .iter()
-      .chain(vault_fs::MIGRATION_COPY_FILES.iter())
+      .chain(crate::vault_metadata::PREVIOUS_VAULT_FILES.iter())
     {
       let path = self.directory.join(name);
       if regular_file(&path)? {

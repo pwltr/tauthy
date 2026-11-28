@@ -1,9 +1,6 @@
 //! Filesystem coordinator for vault lifecycle transactions.
 //! Each side effect follows durable intent; no automatic stale-vault fallback.
 //! Caller must serialize transactions for a directory (the app vault mutex).
-//! Credential-stage deferral leaves legacy authoritative until activation;
-//! metadata reports that state; the dispatcher gates legacy operations on a
-//! durable deferred marker. Never fallback after new-file preparation/activation.
 use std::{
   fs::{self, File},
   io::{Read, Write},
@@ -24,8 +21,6 @@ use crate::{
 
 const ACTIVE: &str = "vault.tauthy";
 const STAGED: &str = "vault.pending.tauthy";
-const LEGACY: &str = "vault.stronghold";
-const RETIRED: &str = "vault.stronghold.retired";
 const MAX_SOURCE: u64 = 256 * 1024 * 1024;
 
 #[path = "vault_change.rs"]
@@ -54,8 +49,6 @@ pub(crate) enum Error {
   /// Cleanup/reconciliation of vault.pending.tauthy failed after the active
   /// vault authenticated. Never present the cause as active-vault corruption.
   StagedCleanupFailed(Box<Error>),
-  /// Disposable legacy working-copy cleanup failed; not active corruption.
-  LegacyCopyCleanupFailed,
   Interrupted,
   ConfirmationRequired,
 }
@@ -151,77 +144,6 @@ pub(crate) fn fingerprint(path: &Path) -> Result<[u8; 32], Error> {
 }
 
 impl<'a> Coordinator<'a> {
-  /// Only native-credential failure before file preparation may enter this
-  /// state. The source may subsequently change through authenticated legacy
-  /// edits; the journal retains the sole possibly-created credential selector.
-  pub(crate) fn defer_migration(&mut self) -> Result<(), Error> {
-    let mut journal = self.load()?;
-    if journal.operation != Operation::Migrate
-      || !journal.target.as_ref().is_some_and(|id| id.credential)
-      || !matches!(
-        journal.phase,
-        Phase::Prepared | Phase::CredentialStageIntent
-      )
-    {
-      return Err(Error::ReconciliationFailed);
-    }
-    self.require_deferred_artifacts()?;
-    self.check_source(&journal)?;
-    journal.phase = Phase::MigrationDeferred;
-    self.persist(&journal)
-  }
-
-  fn require_deferred_artifacts(&self) -> Result<(), Error> {
-    for name in [ACTIVE, STAGED, RETIRED, changes::ROLLBACK] {
-      if regular_file(&self.directory.join(name))? {
-        return Err(Error::ReconciliationFailed);
-      }
-    }
-    Ok(())
-  }
-
-  /// Authenticate the CURRENT source before changing the deferred journal.
-  /// Reuse its tracked credential if one was created before denial; never mint
-  /// an untracked selector, and never install a candidate from old source data.
-  pub(crate) fn retry_deferred_migration(
-    &mut self,
-    password: &str,
-    reader: &mut dyn FnMut(&Path, &str) -> Result<Records, Error>,
-  ) -> Result<(), Error> {
-    require_supported_durability(self.directory)?;
-    let mut journal = self.load()?;
-    if journal.phase != Phase::MigrationDeferred {
-      return Err(Error::ReconciliationFailed);
-    }
-    self.require_deferred_artifacts()?;
-    let source = self.directory.join(LEGACY);
-    let before = fingerprint(&source)?;
-    self.point("beforeDeferredSourceExtract")?;
-    let records = reader(&source, password)?;
-    self.point("afterDeferredSourceExtract")?;
-    if !password.is_empty() {
-      return Err(Error::ReconciliationFailed);
-    }
-    if fingerprint(&source)? != before {
-      return Err(Error::SourceChanged);
-    }
-    let target = journal.target.as_ref().unwrap();
-    self.point("beforeDeferredCredentialGet")?;
-    let stored = self.credentials.get(target)?;
-    self.point("afterDeferredCredentialGet")?;
-    let candidate = match stored {
-      Some(key) => {
-        Vault::restore_credential_candidate(records, target.vault_id, target.key_generation, key)?
-      }
-      None => (self.candidate_create)(records, None, target.vault_id, target.key_generation)?,
-    };
-    // Effects may start only after the fresh source binding is durable. A
-    // crash here resumes normal preparation with the same tracked selector.
-    journal.source_fingerprint = Some(before);
-    journal.phase = Phase::Prepared;
-    self.persist(&journal)?;
-    self.prepare(&candidate)
-  }
   pub(crate) fn new(
     directory: &'a Path,
     credentials: &'a mut dyn Credentials,
@@ -265,57 +187,17 @@ impl<'a> Coordinator<'a> {
   /// Starts explicitly; never replaces a prior journal, active or retired vault.
   pub(crate) fn begin_create(&mut self, vault: &Vault) -> Result<(), Error> {
     require_supported_durability(self.directory)?;
-    self.require_empty_transaction(false)?;
-    let journal = self.new_journal(identity(vault), None)?;
+    self.require_empty_transaction()?;
+    let journal = self.new_journal(identity(vault))?;
     self.persist(&journal)?;
     self.prepare(vault)
   }
 
-  /// Durable identity/intent precedes even the legacy reader's working-copy
-  /// writes. Reader must never run v2 conversion on the canonical source.
-  pub(crate) fn begin_migration(
-    &mut self,
-    password: &str,
-    source_reader: &mut dyn FnMut(&Path, &str) -> Result<Records, Error>,
-  ) -> Result<Vault, Error> {
-    require_supported_durability(self.directory)?;
-    self.require_empty_transaction(true)?;
-    let source = self.directory.join(LEGACY);
-    let digest = fingerprint(&source)?;
-    let mut bytes = [0; 32];
-    SystemRandom::new()
-      .fill(&mut bytes)
-      .map_err(|_| Error::Io)?;
-    let target = Identity {
-      vault_id: bytes[..16].try_into().unwrap(),
-      key_generation: bytes[16..].try_into().unwrap(),
-      credential: password.is_empty(),
-    };
-    let journal = self.new_journal(target.clone(), Some(digest))?;
-    self.persist(&journal)?;
-    self.point("beforeSourceExtract")?;
-    let records = source_reader(&source, password)?;
-    self.point("afterSourceExtract")?;
-    self.check_source(&journal)?;
-    let vault = Vault::create_for_identity(
-      records,
-      if password.is_empty() {
-        None
-      } else {
-        Some(password)
-      },
-      target.vault_id,
-      target.key_generation,
-    )?;
-    self.prepare(&vault)?;
-    Ok(vault)
-  }
-
-  fn require_empty_transaction(&mut self, migrate: bool) -> Result<(), Error> {
+  fn require_empty_transaction(&mut self) -> Result<(), Error> {
     if let Some(previous) = vault_journal::read(self.directory)? {
       // Explicit creation may supersede completed deletion, but not unfinished
       // deletion or another transaction. Verify credential cleanup too.
-      if migrate || previous.operation != Operation::Delete || previous.phase != Phase::Deleted {
+      if previous.operation != Operation::Delete || previous.phase != Phase::Deleted {
         return Err(Error::Conflict);
       }
       for source in previous
@@ -333,25 +215,16 @@ impl<'a> Coordinator<'a> {
     }
     for name in changes::LOCAL_ARTIFACTS
       .iter()
-      .chain(vault_fs::MIGRATION_COPY_FILES.iter())
-      .filter(|name| **name != LEGACY)
+      .chain(crate::vault_metadata::PREVIOUS_VAULT_FILES.iter())
     {
       if regular_file(&self.directory.join(name))? {
         return Err(Error::Conflict);
       }
     }
-    let source_exists = regular_file(&self.directory.join(LEGACY))?;
-    if source_exists != migrate {
-      return Err(Error::Conflict);
-    }
     Ok(())
   }
 
-  fn new_journal(
-    &self,
-    target: Identity,
-    source_fingerprint: Option<[u8; 32]>,
-  ) -> Result<Journal, Error> {
+  fn new_journal(&self, target: Identity) -> Result<Journal, Error> {
     let mut transaction_id = [0; 16];
     SystemRandom::new()
       .fill(&mut transaction_id)
@@ -359,13 +232,9 @@ impl<'a> Coordinator<'a> {
     Ok(Journal {
       version: 1,
       transaction_id,
-      operation: if source_fingerprint.is_some() {
-        Operation::Migrate
-      } else {
-        Operation::Create
-      },
+      operation: Operation::Create,
       phase: Phase::Prepared,
-      source_fingerprint,
+      source_fingerprint: None,
       source_identity: None,
       target: Some(target),
       target_fingerprint: None,
@@ -379,7 +248,7 @@ impl<'a> Coordinator<'a> {
   pub(crate) fn prepare(&mut self, vault: &Vault) -> Result<(), Error> {
     require_supported_durability(self.directory)?;
     let mut journal = self.load()?;
-    if !matches!(journal.operation, Operation::Create | Operation::Migrate) {
+    if journal.operation != Operation::Create {
       return Err(Error::ReconciliationFailed);
     }
     if journal.target.as_ref() != Some(&identity(vault)) {
@@ -388,7 +257,6 @@ impl<'a> Coordinator<'a> {
     if regular_file(&self.directory.join(ACTIVE))? {
       return Err(Error::Conflict);
     }
-    self.check_source(&journal)?;
     self.stage_credentials(&mut journal, vault)?;
     self.write_stage(vault)?;
     self.advance(&mut journal, Phase::InstallIntent)
@@ -529,29 +397,6 @@ impl<'a> Coordinator<'a> {
     vault_journal::read(self.directory)?.ok_or(Error::ReconciliationFailed)
   }
 
-  fn check_source(&self, journal: &Journal) -> Result<(), Error> {
-    if journal.operation != Operation::Migrate {
-      return Ok(());
-    }
-    let legacy = self.directory.join(LEGACY);
-    let retired = self.directory.join(RETIRED);
-    let path = if regular_file(&legacy)? {
-      legacy
-    } else {
-      if !matches!(
-        journal.phase,
-        Phase::RetireIntent | Phase::Retired | Phase::Completed
-      ) {
-        return Err(Error::SourceChanged);
-      }
-      retired
-    };
-    if Some(fingerprint(&path)?) != journal.source_fingerprint {
-      return Err(Error::SourceChanged);
-    }
-    Ok(())
-  }
-
   fn sync(&mut self) -> Result<(), Error> {
     self.point("beforeDirectorySync")?;
     vault_journal::sync_directory(self.directory)?;
@@ -605,16 +450,13 @@ impl<'a> Coordinator<'a> {
     })
   }
 
-  /// Authentication-dependent recovery. Source reader must preserve the source;
-  /// legacy v2 conversion uses a working copy only after a durable journal exists.
-  pub(crate) fn resume(
-    &mut self,
-    password: Option<&str>,
-    source_reader: &mut dyn FnMut(&Path, &str) -> Result<Records, Error>,
-  ) -> Result<Vault, Error> {
+  /// Authenticate existing files before resuming a create or opening a completed vault.
+  pub(crate) fn resume(&mut self, password: Option<&str>) -> Result<Vault, Error> {
     require_supported_durability(self.directory)?;
     let mut journal = self.load()?;
-    if !matches!(journal.operation, Operation::Create | Operation::Migrate) {
+    if journal.operation != Operation::Create
+      && !(journal.operation == Operation::Migrate && journal.phase == Phase::Completed)
+    {
       return Err(Error::ReconciliationFailed);
     }
     let expected = journal.target.as_ref().unwrap().clone();
@@ -622,20 +464,6 @@ impl<'a> Coordinator<'a> {
     let staged = self.directory.join(STAGED);
     let active_exists = regular_file(&active)?;
     let staged_exists = regular_file(&staged)?;
-    if !active_exists
-      && !staged_exists
-      && journal.operation == Operation::Migrate
-      && matches!(
-        journal.phase,
-        Phase::Prepared
-          | Phase::CredentialStageIntent
-          | Phase::CredentialVerified
-          | Phase::FilePrepareIntent
-      )
-    {
-      self.reconstruct_pre_install(&journal, password, source_reader)?;
-      return self.resume(password, source_reader);
-    }
     let path = if active_exists {
       &active
     } else if staged_exists {
@@ -658,25 +486,10 @@ impl<'a> Coordinator<'a> {
       self.cleanup_stage(&vault)?;
       return Ok(vault);
     }
-    self.check_source(&journal)?;
-    if journal.operation == Operation::Migrate {
-      let source = if regular_file(&self.directory.join(LEGACY))? {
-        self.directory.join(LEGACY)
-      } else {
-        self.directory.join(RETIRED)
-      };
-      self.point("beforeSourceExtract")?;
-      let records = source_reader(&source, password.unwrap_or(""))?;
-      self.point("afterSourceExtract")?;
-      self.check_source(&journal)?;
-      if !records.same_as(&vault.records) {
-        return Err(Error::RecordsChanged);
-      }
-    }
     if active_exists
       && !matches!(
         journal.phase,
-        Phase::InstallIntent | Phase::InstalledVerified | Phase::RetireIntent | Phase::Retired
+        Phase::InstallIntent | Phase::InstalledVerified
       )
     {
       return Err(Error::ReconciliationFailed);
@@ -713,52 +526,6 @@ impl<'a> Coordinator<'a> {
       self.advance(&mut journal, Phase::InstalledVerified)?;
     }
     if journal.phase == Phase::InstalledVerified {
-      let next = if journal.operation == Operation::Migrate {
-        Phase::RetireIntent
-      } else {
-        Phase::Completed
-      };
-      self.advance(&mut journal, next)?;
-    }
-    if journal.phase == Phase::RetireIntent {
-      let legacy = self.directory.join(LEGACY);
-      let retired = self.directory.join(RETIRED);
-      self.check_source(&journal)?;
-      if regular_file(&legacy)? {
-        self.point("beforeRetireLink")?;
-        if !regular_file(&retired)? {
-          vault_fs::snapshot(&legacy, &retired).map_err(install_error)?;
-        }
-        if Some(fingerprint(&retired)?) != journal.source_fingerprint {
-          return Err(Error::Conflict);
-        }
-        self.point("afterRetireLink")?;
-        self.point("beforeRetireSync")?;
-        #[cfg(unix)]
-        {
-          let retired_file = File::open(&retired).map_err(|_| Error::Io)?;
-          use std::os::unix::fs::PermissionsExt;
-          retired_file
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|_| Error::Io)?;
-        }
-        vault_fs::sync_file(&retired).map_err(|_| Error::Io)?;
-        self.point("afterRetireSync")?;
-        self.sync()?;
-        self.point("beforeRetireRemove")?;
-        // Windows retirement is a copy, not the same inode. Frame both the
-        // source and immutable backup before removing the canonical source.
-        self.check_source(&journal)?;
-        if Some(fingerprint(&retired)?) != journal.source_fingerprint {
-          return Err(Error::Conflict);
-        }
-        vault_fs::remove(&legacy).map_err(|_| Error::Io)?;
-        self.point("afterRetireRemove")?;
-        self.sync()?;
-      }
-      self.advance(&mut journal, Phase::Retired)?;
-    }
-    if journal.phase == Phase::Retired {
       self.advance(&mut journal, Phase::Completed)?;
     }
     if journal.phase != Phase::Completed {
@@ -792,64 +559,5 @@ impl<'a> Coordinator<'a> {
     // Also flush after a restart that interrupted cleanup after unlink but
     // before its directory flush; absence alone does not prove durability.
     self.sync()
-  }
-
-  fn reconstruct_pre_install(
-    &mut self,
-    journal: &Journal,
-    password: Option<&str>,
-    source_reader: &mut dyn FnMut(&Path, &str) -> Result<Records, Error>,
-  ) -> Result<(), Error> {
-    let source_password = password
-      .or_else(|| journal.target.as_ref().unwrap().credential.then_some(""))
-      .ok_or(Error::PendingUnlock)?;
-    self.check_source(journal)?;
-    self.point("beforeSourceExtract")?;
-    let records = source_reader(&self.directory.join(LEGACY), source_password)?;
-    self.point("afterSourceExtract")?;
-    self.check_source(journal)?;
-    // Prepared may have been persisted before an incorrect first password.
-    // Authenticate first, then correct only its unescaped protection hint.
-    // No mode changes are permitted once credential/file preparation starts.
-    let mut authenticated = journal.clone();
-    let credential = source_password.is_empty();
-    if authenticated.target.as_ref().unwrap().credential != credential {
-      if authenticated.phase != Phase::Prepared {
-        return Err(Error::ReconciliationFailed);
-      }
-      authenticated.target.as_mut().unwrap().credential = credential;
-      self.persist(&authenticated)?;
-    }
-    let expected = authenticated.target.as_ref().unwrap();
-    let vault = if expected.credential {
-      self.point("beforeReconstructCredentialGet")?;
-      let key = self.credentials.get(expected)?;
-      self.point("afterReconstructCredentialGet")?;
-      match key {
-        Some(key) => Vault::restore_credential_candidate(
-          records,
-          expected.vault_id,
-          expected.key_generation,
-          key,
-        )?,
-        None
-          if matches!(
-            journal.phase,
-            Phase::Prepared | Phase::CredentialStageIntent
-          ) =>
-        {
-          Vault::create_for_identity(records, None, expected.vault_id, expected.key_generation)?
-        }
-        None => return Err(Error::CredentialMissing),
-      }
-    } else {
-      Vault::create_for_identity(
-        records,
-        Some(source_password),
-        expected.vault_id,
-        expected.key_generation,
-      )?
-    };
-    self.prepare(&vault)
   }
 }

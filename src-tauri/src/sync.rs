@@ -1772,7 +1772,7 @@ pub async fn pubky_sync_delete_remote(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::legacy_vault::{vault_change_password_at, vault_load_at, vault_save_at, VaultState};
+
   use std::path::PathBuf;
 
   fn entry(id: &str, name: &str) -> VaultEntry {
@@ -1913,13 +1913,36 @@ mod tests {
     );
   }
 
-  fn open_test_vault(root: &Path, name: &str, entries: Vec<VaultEntry>) -> VaultState {
-    let _ = iota_stronghold::engine::snapshot::try_set_encrypt_work_factor(0);
-    let state = VaultState::default();
-    let path = root.join(format!("{name}.stronghold"));
-    vault_load_at(&state, path, String::new()).unwrap();
-    vault_save_at(&state, serde_json::to_string(&entries).unwrap()).unwrap();
+  use crate::{
+    vault_journal::Identity,
+    vault_runtime::Runtime,
+    vault_transaction::{Credentials, Error as TxError},
+  };
+  struct NoNative;
+  impl Credentials for NoNative {
+    fn get(&mut self, _: &Identity) -> Result<Option<Zeroizing<[u8; 32]>>, TxError> {
+      panic!("native key lookup in password fixture")
+    }
+    fn set(&mut self, _: &Identity, _: &[u8; 32]) -> Result<(), TxError> {
+      panic!("native key write in password fixture")
+    }
+    fn remove(&mut self, _: &Identity) -> Result<(), TxError> {
+      panic!("native key removal in password fixture")
+    }
+  }
+
+  fn open_test_vault(root: &Path, name: &str, entries: Vec<VaultEntry>) -> Runtime {
+    let directory = root.join(name);
+    fs::create_dir(&directory).unwrap();
+    let state = Runtime::new(directory);
+    state.create(Some("local"), &mut NoNative).unwrap();
+    save_test_entries(&state, serde_json::to_string(&entries).unwrap()).unwrap();
     state
+  }
+
+  fn save_test_entries(state: &Runtime, record: String) -> Result<(), String> {
+    state
+      .with_records(|vault| vault.save_records(vec![(VAULT_STORE_NAME, Some(record.into_bytes()))]))
   }
 
   fn stored_entries(state: &impl VaultAccess) -> Vec<VaultEntry> {
@@ -1931,104 +1954,7 @@ mod tests {
   }
 
   #[test]
-  fn vault_deferred_legacy_session_syncs_with_file_backend_without_native_calls() {
-    use crate::{
-      vault_journal::Identity,
-      vault_runtime::Runtime,
-      vault_transaction::{Credentials, Error as TxError},
-    };
-    struct Unavailable {
-      calls: usize,
-    }
-    impl Credentials for Unavailable {
-      fn get(&mut self, _: &Identity) -> Result<Option<Zeroizing<[u8; 32]>>, TxError> {
-        self.calls += 1;
-        Err(TxError::CredentialUnavailable)
-      }
-      fn set(&mut self, _: &Identity, _: &[u8; 32]) -> Result<(), TxError> {
-        panic!("unexpected native key write")
-      }
-      fn remove(&mut self, _: &Identity) -> Result<(), TxError> {
-        panic!("unexpected native key removal")
-      }
-    }
-    let root = tempfile::tempdir().unwrap();
-    let legacy_directory = root.path().join("legacy");
-    let file_directory = root.path().join("file");
-    fs::create_dir(&legacy_directory).unwrap();
-    fs::create_dir(&file_directory).unwrap();
-    let legacy = VaultState::default();
-    crate::legacy_vault::vault_load_at(
-      &legacy,
-      legacy_directory.join("vault.stronghold"),
-      "".into(),
-    )
-    .unwrap();
-    crate::legacy_vault::vault_save_at(
-      &legacy,
-      serde_json::to_string(&vec![entry("a", "Alpha")]).unwrap(),
-    )
-    .unwrap();
-    drop(legacy);
-    let a = Runtime::new(legacy_directory);
-    let b = Runtime::new(file_directory);
-    let mut keys = Unavailable { calls: 0 };
-    a.migrate_legacy("", &mut keys).unwrap();
-    let calls = keys.calls;
-    b.create(Some("local"), &mut keys).unwrap();
-    b.with_records(|vault| {
-      vault.save_records(vec![(
-        VAULT_STORE_NAME,
-        Some(serde_json::to_vec(&vec![entry("b", "Beta")]).unwrap()),
-      )])
-    })
-    .unwrap();
-    create_at(
-      &a,
-      root.path().to_string_lossy().into_owned(),
-      "sync-password".into(),
-    )
-    .unwrap();
-    join_at(
-      &b,
-      root
-        .path()
-        .join(SYNC_FOLDER_NAME)
-        .to_string_lossy()
-        .into_owned(),
-      "sync-password".into(),
-    )
-    .unwrap();
-    sync_at(&a).unwrap();
-    assert_eq!(a.with_records(current_entries).unwrap().len(), 2);
-    assert_eq!(keys.calls, calls);
-    assert!(a.status().unwrap().legacy_password.is_some());
-    a.lock().unwrap();
-    a.unlock_current(Some(""), None, &mut keys).unwrap();
-    sync_at(&a).unwrap();
-    assert_eq!(keys.calls, calls);
-    assert_eq!(a.with_records(current_entries).unwrap().len(), 2);
-  }
-
-  #[test]
   fn vault_file_backend_two_vaults_sync_deletion_noop_restart_and_disconnect() {
-    use crate::{
-      vault_journal::Identity,
-      vault_runtime::Runtime,
-      vault_transaction::{Credentials, Error as TxError},
-    };
-    struct NoNative;
-    impl Credentials for NoNative {
-      fn get(&mut self, _: &Identity) -> Result<Option<Zeroizing<[u8; 32]>>, TxError> {
-        panic!("native key lookup in password fixture")
-      }
-      fn set(&mut self, _: &Identity, _: &[u8; 32]) -> Result<(), TxError> {
-        panic!("native key write in password fixture")
-      }
-      fn remove(&mut self, _: &Identity) -> Result<(), TxError> {
-        panic!("native key removal in password fixture")
-      }
-    }
     let root = tempfile::tempdir().unwrap();
     let mut runtimes = Vec::new();
     for (name, account) in [("a", entry("a", "Alpha")), ("b", entry("b", "Beta"))] {
@@ -2142,7 +2068,7 @@ mod tests {
     .unwrap();
     assert_eq!(stored_entries(&second), vec![entry("one", "One")]);
 
-    vault_save_at(&second, "[]".into()).unwrap();
+    save_test_entries(&second, "[]".into()).unwrap();
     sync_at(&second).unwrap();
     assert!(sync_at(&first).unwrap().vault_changed);
     assert!(stored_entries(&first).is_empty());
@@ -2151,7 +2077,7 @@ mod tests {
   #[test]
   fn unchanged_sync_does_not_rewrite_the_local_snapshot() {
     let temporary = tempfile::tempdir().unwrap();
-    let vault_path = temporary.path().join("local.stronghold");
+    let vault_path = temporary.path().join("local").join("vault.tauthy");
     let state = open_test_vault(temporary.path(), "local", vec![entry("one", "One")]);
     create_at(
       &state,
@@ -2172,7 +2098,7 @@ mod tests {
   #[test]
   fn unchanged_pubky_sync_does_not_rewrite_the_local_snapshot() {
     let temporary = tempfile::tempdir().unwrap();
-    let vault_path = temporary.path().join("local.stronghold");
+    let vault_path = temporary.path().join("local").join("vault.tauthy");
     let entries = vec![entry("one", "One")];
     let state = open_test_vault(temporary.path(), "local", entries.clone());
     let device_id = "0123456789abcdef0123456789abcdef".to_string();
@@ -2302,12 +2228,12 @@ mod tests {
         .exists()
     );
 
-    vault_save_at(
+    save_test_entries(
       &left,
       serde_json::to_string(&vec![entry("base", "Base"), entry("left", "Left")]).unwrap(),
     )
     .unwrap();
-    vault_save_at(
+    save_test_entries(
       &right,
       serde_json::to_string(&vec![entry("base", "Base"), entry("right", "Right")]).unwrap(),
     )
@@ -2382,7 +2308,7 @@ mod tests {
       "recovery password".into(),
     )
     .unwrap();
-    vault_save_at(
+    save_test_entries(
       &first,
       serde_json::to_string(&vec![entry("base", "Base"), entry("new", "New")]).unwrap(),
     )
@@ -2419,9 +2345,9 @@ mod tests {
     let mut config = config_for(&first);
     config.path = legacy_file.to_string_lossy().into_owned();
     first
-      .with_unlocked(|vault| save_local(vault, &current_entries(vault)?, &config))
+      .with_records(|vault| save_local(vault, &current_entries(vault)?, &config))
       .unwrap();
-    vault_save_at(
+    save_test_entries(
       &first,
       serde_json::to_string(&vec![entry("base", "Base"), entry("new", "New")]).unwrap(),
     )
@@ -2560,15 +2486,11 @@ mod tests {
   #[test]
   fn changing_the_local_vault_password_preserves_sync_configuration() {
     let temporary = tempfile::tempdir().unwrap();
-    let vault_path = temporary.path().join("password-change.stronghold");
-    let _ = iota_stronghold::engine::snapshot::try_set_encrypt_work_factor(0);
-    let state = VaultState::default();
-    vault_load_at(&state, vault_path.clone(), String::new()).unwrap();
-    vault_save_at(
-      &state,
-      serde_json::to_string(&vec![entry("one", "One")]).unwrap(),
-    )
-    .unwrap();
+    let state = open_test_vault(
+      temporary.path(),
+      "password-change",
+      vec![entry("one", "One")],
+    );
     create_at(
       &state,
       temporary.path().to_string_lossy().into_owned(),
@@ -2576,11 +2498,21 @@ mod tests {
     )
     .unwrap();
 
-    vault_change_password_at(&state, "new local password".into()).unwrap();
-    vault_load_at(&state, vault_path, "new local password".into()).unwrap();
+    state
+      .change_password(
+        Some("local"),
+        Some("new local password"),
+        true,
+        &mut NoNative,
+      )
+      .unwrap();
+    state.lock().unwrap();
+    state
+      .unlock_current(Some("new local password"), None, &mut NoNative)
+      .unwrap();
 
     assert!(state
-      .with_unlocked(|vault| Ok(load_config(vault).is_ok()))
+      .with_records(|vault| Ok(load_config(vault).is_ok()))
       .unwrap());
     sync_at(&state).unwrap();
   }
@@ -2588,28 +2520,33 @@ mod tests {
   #[test]
   fn changing_the_local_vault_password_preserves_pubky_credentials() {
     let temporary = tempfile::tempdir().unwrap();
-    let vault_path = temporary.path().join("pubky-password-change.stronghold");
-    let _ = iota_stronghold::engine::snapshot::try_set_encrypt_work_factor(0);
-    let state = VaultState::default();
-    vault_load_at(&state, vault_path.clone(), String::new()).unwrap();
-    vault_save_at(
-      &state,
-      serde_json::to_string(&vec![entry("one", "One")]).unwrap(),
-    )
-    .unwrap();
+    let state = open_test_vault(
+      temporary.path(),
+      "pubky-password-change",
+      vec![entry("one", "One")],
+    );
     let credentials = b"encrypted-pubky-configuration".to_vec();
     state
-      .with_unlocked(|vault| {
-        vault.put_record(PUBKY_SYNC_STORE_NAME, credentials.clone())?;
-        vault.commit()
+      .with_records(|vault| {
+        vault.save_records(vec![(PUBKY_SYNC_STORE_NAME, Some(credentials.clone()))])
       })
       .unwrap();
 
-    vault_change_password_at(&state, "new local password".into()).unwrap();
-    vault_load_at(&state, vault_path, "new local password".into()).unwrap();
+    state
+      .change_password(
+        Some("local"),
+        Some("new local password"),
+        true,
+        &mut NoNative,
+      )
+      .unwrap();
+    state.lock().unwrap();
+    state
+      .unlock_current(Some("new local password"), None, &mut NoNative)
+      .unwrap();
     assert_eq!(
       state
-        .with_unlocked(|vault| vault.get_record(PUBKY_SYNC_STORE_NAME))
+        .with_records(|vault| vault.get_record(PUBKY_SYNC_STORE_NAME))
         .unwrap(),
       Some(credentials)
     );
