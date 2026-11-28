@@ -114,7 +114,7 @@ a:focus-visible {
   font-size: clamp(2.25rem, 6.55vw, 4rem);
   font-weight: 720;
   line-height: 1;
-  letter-spacing: -0.06em;
+  letter-spacing: -0.05em;
   overflow-wrap: break-word;
 }
 
