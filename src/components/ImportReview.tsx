@@ -14,7 +14,6 @@ import Typography from '@mui/material/Typography'
 
 import { AppBarBackContext, AppBarTitleContext } from '~/context'
 import { commitPreparedImport, type ImportPreview } from '~/utils'
-import { traceImport } from '~/utils/importDiagnostics'
 import { recordDiagnostic } from '~/utils/diagnostics'
 
 type ImportReviewContext = {
@@ -52,10 +51,6 @@ const ImportReview = () => {
   }, [setAppBarTitle, t])
 
   useEffect(() => () => setBackDisabled(false), [setBackDisabled])
-  useEffect(() => {
-    traceImport(preview ? 'reviewMounted' : 'reviewMissingPreview')
-  }, [preview])
-
   if (!preview) return <Navigate to="/import" replace />
 
   const duplicateIndices = new Set(preview.duplicateIndices)

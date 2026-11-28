@@ -56,15 +56,6 @@ impl<B: Backend> PlatformCredentials<B> {
     let selector = identity
       .credential_selector(self.development)
       .ok_or(Error::IdentityMismatch)?;
-    #[cfg(feature = "migration-test")]
-    return Ok((
-      if self.development {
-        "tauthy-migration-test-dev.local-vault.v1"
-      } else {
-        "tauthy-migration-test.local-vault.v1"
-      },
-      selector.1,
-    ));
     #[cfg(feature = "isolated-preview")]
     return Ok((
       if self.development {
@@ -74,7 +65,7 @@ impl<B: Backend> PlatformCredentials<B> {
       },
       selector.1,
     ));
-    #[cfg(not(any(feature = "migration-test", feature = "isolated-preview")))]
+    #[cfg(not(feature = "isolated-preview"))]
     Ok(selector)
   }
 }

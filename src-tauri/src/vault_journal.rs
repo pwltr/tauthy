@@ -1,4 +1,4 @@
-//! Durable transaction metadata only. Does not perform migration or key lookup.
+//! Durable transaction metadata. Previous migration tags are retained for on-disk compatibility.
 use std::{
   fs::{self, File},
   io::Read,
@@ -100,8 +100,13 @@ impl Journal {
   /// Authentication and durable-effect evidence are not journal assertions.
   pub(crate) fn advance(&mut self, next: Phase) -> Result<(), Error> {
     self.validate()?;
+    if self.operation == Operation::Migrate {
+      return Err(Error::ReconciliationFailed);
+    }
     let expected = match self.phase {
-      Phase::MigrationDeferred => return Err(Error::ReconciliationFailed),
+      Phase::MigrationDeferred | Phase::RetireIntent | Phase::Retired => {
+        return Err(Error::ReconciliationFailed);
+      }
       Phase::Prepared if self.target.as_ref().is_some_and(|id| id.credential) => {
         Phase::CredentialStageIntent
       }
@@ -113,9 +118,7 @@ impl Journal {
         Operation::Delete => return Err(Error::ReconciliationFailed),
       },
       Phase::InstallIntent => Phase::InstalledVerified,
-      Phase::InstalledVerified if self.operation == Operation::Migrate => Phase::RetireIntent,
-      Phase::InstalledVerified | Phase::Retired | Phase::CleanupIntent => Phase::Completed,
-      Phase::RetireIntent => Phase::Retired,
+      Phase::InstalledVerified | Phase::CleanupIntent => Phase::Completed,
       Phase::ReplaceIntent => Phase::Activated,
       Phase::Activated => Phase::CleanupIntent,
       Phase::DeleteIntent => Phase::Deleted,
@@ -377,20 +380,6 @@ mod tests {
   }
 
   #[test]
-  fn deferred_phase_is_credential_migration_only_and_cannot_advance_generically() {
-    let mut j = journal(true);
-    j.phase = Phase::MigrationDeferred;
-    assert_eq!(j.validate(), Ok(()));
-    assert_eq!(j.advance(Phase::Prepared), Err(Error::ReconciliationFailed));
-    j.target.as_mut().unwrap().credential = false;
-    assert_eq!(j.validate(), Err(Error::Corrupt));
-    j.target.as_mut().unwrap().credential = true;
-    j.operation = Operation::Create;
-    j.source_fingerprint = None;
-    assert_eq!(j.validate(), Err(Error::Corrupt));
-  }
-
-  #[test]
   #[cfg(any(unix, windows))]
   fn journal_round_trip_replacement_and_terminal_marker() {
     let directory = tempfile::tempdir().unwrap();
@@ -494,39 +483,6 @@ mod tests {
     )
     .unwrap();
     assert_eq!(read(directory.path()), Err(Error::Corrupt));
-  }
-
-  #[test]
-  fn migration_transition_order_is_enforced_without_mutation_on_failure() {
-    for credential in [false, true] {
-      let mut journal = journal(credential);
-      let before = journal.clone();
-      assert_eq!(
-        journal.advance(Phase::Completed),
-        Err(Error::ReconciliationFailed)
-      );
-      assert_eq!(journal, before);
-      if credential {
-        journal.advance(Phase::CredentialStageIntent).unwrap();
-        journal.advance(Phase::CredentialVerified).unwrap();
-      }
-      for phase in [
-        Phase::FilePrepareIntent,
-        Phase::InstallIntent,
-        Phase::InstalledVerified,
-        Phase::RetireIntent,
-        Phase::Retired,
-        Phase::Completed,
-      ] {
-        journal.advance(phase).unwrap();
-      }
-      let completed = journal.clone();
-      assert_eq!(
-        journal.advance(Phase::Prepared),
-        Err(Error::ReconciliationFailed)
-      );
-      assert_eq!(journal, completed);
-    }
   }
 
   #[test]

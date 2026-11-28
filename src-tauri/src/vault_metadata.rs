@@ -4,7 +4,7 @@
 //! The coordinator must authenticate and complete a transaction before edits.
 use std::{
   fs::{self, File},
-  io::Read,
+  io::{self, Read},
   path::Path,
 };
 
@@ -23,15 +23,14 @@ pub(crate) enum Error {
   ReconciliationFailed,
   MissingVault,
   SourceChanged,
-  CorruptLegacy,
-  UnsupportedLegacy,
+  LegacyUpgradeRequired,
+  LegacyRecoveryRequired,
+  LegacyExportRequired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Backend {
-  StrongholdV2,
-  StrongholdV3,
   FileV1,
 }
 
@@ -40,9 +39,6 @@ pub(crate) enum Backend {
 pub(crate) enum Lifecycle {
   /// Only explicit creation may proceed. Never inferred from missing active data.
   New,
-  Legacy,
-  /// The source remains authoritative; this is not fallback after activation.
-  LegacyMigrationPending,
   TransactionPending,
   Active,
   Deleting,
@@ -53,8 +49,6 @@ pub(crate) enum Lifecycle {
 pub(crate) struct Metadata {
   pub(crate) lifecycle: Lifecycle,
   pub(crate) backend: Option<Backend>,
-  /// None for legacy: only an unlock can discover legacy protection. Never use
-  /// the old frontend isPasswordSet preference as backend truth.
   pub(crate) identity_hint: Option<Identity>,
   pub(crate) operation: Option<Operation>,
   pub(crate) phase: Option<Phase>,
@@ -62,7 +56,6 @@ pub(crate) struct Metadata {
 
 // No "unlocked" or "credential unavailable" inference here: those facts belong
 // to the authenticated runtime/credential adapter, not filesystem inspection.
-// In particular CredentialStageIntent alone does not prove a deferred migration.
 impl Metadata {
   fn new(lifecycle: Lifecycle, backend: Option<Backend>, identity_hint: Option<Identity>) -> Self {
     Self {
@@ -101,28 +94,6 @@ fn identity_hint(path: &Path) -> Result<Option<Identity>, Error> {
   }))
 }
 
-fn legacy_backend(path: &Path) -> Result<Option<Backend>, Error> {
-  let Some(mut file) = open_regular(path)? else {
-    return Ok(None);
-  };
-  let mut header = [0; 7];
-  file.read_exact(&mut header).map_err(|error| {
-    if error.kind() == std::io::ErrorKind::UnexpectedEof {
-      Error::CorruptLegacy
-    } else {
-      Error::Io
-    }
-  })?;
-  if &header[..5] != b"PARTI" {
-    return Err(Error::CorruptLegacy);
-  }
-  match &header {
-    b"PARTI\x02\x00" => Ok(Some(Backend::StrongholdV2)),
-    b"PARTI\x03\x00" => Ok(Some(Backend::StrongholdV3)),
-    _ => Err(Error::UnsupportedLegacy),
-  }
-}
-
 fn require_fingerprint(path: &Path, expected: Option<[u8; 32]>) -> Result<(), Error> {
   let expected = expected.ok_or(Error::ReconciliationFailed)?;
   if vault_transaction::fingerprint(path).map_err(fingerprint_error)? != expected {
@@ -137,6 +108,37 @@ fn fingerprint_error(error: vault_transaction::Error) -> Error {
     vault_transaction::Error::Io => Error::Io,
     // A directory/symlink is an inconsistent artifact, not changed contents.
     _ => Error::ReconciliationFailed,
+  }
+}
+
+pub(crate) const PREVIOUS_VAULT_SOURCE: &str = "vault.stronghold";
+const PREVIOUS_VAULT_RETIRED: &str = "vault.stronghold.retired";
+
+// These names guard against creating a new vault over an older installation
+// and remain in the explicit deletion inventory.
+pub(crate) const PREVIOUS_VAULT_FILES: &[&str] = &[
+  PREVIOUS_VAULT_SOURCE,
+  PREVIOUS_VAULT_RETIRED,
+  "vault.stronghold.backup",
+  "vault.stronghold.v2-backup",
+  "vault.stronghold.migrating",
+  "vault.stronghold.password-migrating",
+  "vault-migration.stronghold",
+  "vault-migration.stronghold.migrating",
+  "vault-migration.stronghold.v2-backup",
+  "vault-migration.stronghold.backup",
+  "vault-migration.stronghold.password-migrating",
+];
+
+fn legacy_snapshot_guidance(mut file: File) -> Error {
+  let mut header = [0; 7];
+  match file.read_exact(&mut header) {
+    Ok(()) if matches!(&header, b"PARTI\x02\x00" | b"PARTI\x03\x00") => {
+      Error::LegacyUpgradeRequired
+    }
+    Ok(()) => Error::LegacyRecoveryRequired,
+    Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Error::LegacyRecoveryRequired,
+    Err(_) => Error::Io,
   }
 }
 
@@ -160,6 +162,18 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
       phase: Some(journal.phase),
     });
   }
+  // Completed migration journals are the identity record for existing vaults.
+  // Incomplete migrations still require the compatible application.
+  if let Some(journal) = journal
+    .as_ref()
+    .filter(|j| j.operation == Operation::Migrate && j.phase != Phase::Completed)
+  {
+    let mut source = open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?;
+    if source.is_none() && matches!(journal.phase, Phase::RetireIntent | Phase::Retired) {
+      source = open_regular(&directory.join(PREVIOUS_VAULT_RETIRED))?;
+    }
+    return Err(source.map_or(Error::LegacyRecoveryRequired, legacy_snapshot_guidance));
+  }
   let active = identity_hint(&directory.join("vault.tauthy"))?;
   let Some(journal) = journal else {
     // A valid file with no local identity record is not a new vault. Do not
@@ -167,40 +181,23 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
     if active.is_some() {
       return Err(Error::ReconciliationFailed);
     }
-    for name in [
-      "vault.pending.tauthy",
-      "vault.rollback.tauthy",
-      "vault.stronghold.retired",
-    ]
-    .iter()
-    .chain(crate::vault_fs::MIGRATION_COPY_FILES.iter())
+    if let Some(file) = open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))? {
+      return Err(legacy_snapshot_guidance(file));
+    }
+    for name in PREVIOUS_VAULT_FILES
+      .iter()
+      .filter(|name| **name != PREVIOUS_VAULT_SOURCE)
     {
+      if open_regular(&directory.join(name))?.is_some() {
+        return Err(Error::LegacyRecoveryRequired);
+      }
+    }
+    for name in ["vault.pending.tauthy", "vault.rollback.tauthy"] {
       if open_regular(&directory.join(name))?.is_some() {
         return Err(Error::ReconciliationFailed);
       }
     }
-    let backend = legacy_backend(&directory.join("vault.stronghold"))?;
-    if backend.is_none() {
-      for name in [
-        "vault.stronghold.backup",
-        "vault.stronghold.v2-backup",
-        "vault.stronghold.migrating",
-        "vault.stronghold.password-migrating",
-      ] {
-        if open_regular(&directory.join(name))?.is_some() {
-          return Err(Error::ReconciliationFailed);
-        }
-      }
-    }
-    return Ok(Metadata::new(
-      if backend.is_some() {
-        Lifecycle::Legacy
-      } else {
-        Lifecycle::New
-      },
-      backend,
-      None,
-    ));
+    return Ok(Metadata::new(Lifecycle::New, None, None));
   };
   journal
     .startup_gate(active.as_ref())
@@ -227,7 +224,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
     require_fingerprint(&directory.join("vault.tauthy"), journal.source_fingerprint)?;
   }
   if active.is_some()
-    && matches!(journal.operation, Operation::Create | Operation::Migrate)
+    && journal.operation == Operation::Create
     && matches!(
       journal.phase,
       Phase::Prepared
@@ -255,32 +252,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
   if journal.phase == Phase::InstallIntent && active.is_none() && staged.is_none() {
     return Err(Error::MissingVault);
   }
-  let source_authoritative = journal.operation == Operation::Migrate && active.is_none();
-  if journal.phase == Phase::MigrationDeferred {
-    for name in [
-      "vault.tauthy",
-      "vault.pending.tauthy",
-      "vault.rollback.tauthy",
-      "vault.stronghold.retired",
-    ] {
-      if open_regular(&directory.join(name))?.is_some() {
-        return Err(Error::ReconciliationFailed);
-      }
-    }
-  }
-  let (lifecycle, backend, hint) = if source_authoritative {
-    if journal.phase != Phase::MigrationDeferred {
-      require_fingerprint(
-        &directory.join("vault.stronghold"),
-        journal.source_fingerprint,
-      )?;
-    }
-    (
-      Lifecycle::LegacyMigrationPending,
-      legacy_backend(&directory.join("vault.stronghold"))?,
-      None,
-    )
-  } else if journal.phase == Phase::Completed {
+  let (lifecycle, backend, hint) = if journal.phase == Phase::Completed {
     (Lifecycle::Active, Some(Backend::FileV1), active)
   } else {
     // During rotation the active source's protection wins over the target's:

@@ -5,7 +5,6 @@ import { styled } from '@mui/material/styles'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
-import TextField from '@mui/material/TextField'
 import Stack from '@mui/material/Stack'
 import { useTranslation } from 'react-i18next'
 
@@ -13,7 +12,7 @@ import { vault } from '~/utils/storage'
 import { syncInBackground } from '~/utils/sync'
 import { useLocalStorage } from '~/hooks'
 import { useVaultProtection } from '~/hooks/useVaultProtection'
-import { vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
+import { vaultActionsBlocked, vaultErrorCode, vaultErrorMessage } from '~/utils/vaultErrors'
 import { recordDiagnostic } from '~/utils/diagnostics'
 import { AppBarBackContext } from '~/context'
 import AppBar from '~/components/AppBar'
@@ -38,7 +37,6 @@ const ErrorAlert = styled(Alert)`
   width: 100%;
 `
 
-const formatError = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const BACKGROUND_SYNC_INTERVAL_MS = 60_000
 
 const Main = () => {
@@ -58,8 +56,7 @@ const Main = () => {
   const [initializationError, setInitializationError] = useState('')
   const [backDisabled, setBackDisabled] = useState(false)
   const [openReset, setOpenReset] = useState(false)
-  const [usingLegacy, setUsingLegacy] = useState(false)
-  const [migrationPassword, setMigrationPassword] = useState('')
+  const [actionsBlocked, setActionsBlocked] = useState(false)
 
   const initializeVault = useCallback(
     async (reload = false) => {
@@ -70,34 +67,22 @@ const Main = () => {
 
       setIsLoading(true)
       setInitializationError('')
+      setActionsBlocked(false)
       recordDiagnostic('vault.init.start')
       let redirecting = false
 
       try {
-        if (vault.fileBackend) {
-          let status = await vault.prepare(reload)
-          setUsingLegacy(status.usingLegacy ?? false)
-          if (status.lifecycle === 'new' || status.lifecycle === 'deleted') {
-            // Only a backend-classified new/deleted lifecycle, never a missing-file
-            // error, permits a fresh vault after onboarding or deletion.
-            await vault.create()
-            status = await vault.prepare()
-          }
-          if (status.status === 'locked') {
-            recordDiagnostic('vault.init.ok')
-            redirecting = true
-            navigateRef.current('/unlock')
-            return
-          }
+        let status = await vault.prepare(reload)
+        if (status.lifecycle === 'new' || status.lifecycle === 'deleted') {
+          await vault.create()
+          status = await vault.prepare()
         }
-        if (isPasswordSet && !reload && !(await vault.isUnlocked())) {
+        if (status.status === 'locked') {
           recordDiagnostic('vault.init.ok')
           redirecting = true
           navigateRef.current('/unlock')
           return
         }
-
-        if (reload && !vault.fileBackend) await vault.unlock('')
         console.info('looking for unlocked vault...')
         await vault.checkVault()
         recordDiagnostic('vault.init.ok')
@@ -119,11 +104,8 @@ const Main = () => {
           }
         } catch (recoveryError) {
           console.error('Unable to initialize vault', recoveryError)
-          setInitializationError(
-            vault.fileBackend
-              ? vaultErrorMessage(recoveryError, translate.current)
-              : formatError(recoveryError),
-          )
+          setActionsBlocked(vaultActionsBlocked(vaultErrorCode(recoveryError)))
+          setInitializationError(vaultErrorMessage(recoveryError, translate.current))
         }
       } finally {
         // Keep the account outlet hidden until the unlock route has replaced it.
@@ -133,7 +115,7 @@ const Main = () => {
         }
       }
     },
-    [isPasswordSet, showWelcome],
+    [showWelcome],
   )
 
   useEffect(() => {
@@ -182,35 +164,6 @@ const Main = () => {
     <AppBarBackContext.Provider value={{ backDisabled, setBackDisabled }}>
       <Wrapper>
         <AppBar />
-        {usingLegacy && !isLoading && !initializationError && (
-          <Stack spacing={1} sx={{ p: 2 }}>
-            <Alert severity="info">{t('vaultUi.deferred')}</Alert>
-            {isPasswordSet && (
-              <TextField
-                type="password"
-                label={t('modals.currentPassword')}
-                value={migrationPassword}
-                onChange={(event) => setMigrationPassword(event.target.value)}
-              />
-            )}
-            <Button
-              onClick={async () => {
-                setIsLoading(true)
-                try {
-                  const status = await vault.retryMigration(migrationPassword)
-                  setMigrationPassword('')
-                  setUsingLegacy(status.usingLegacy ?? false)
-                } catch (error) {
-                  setInitializationError(vaultErrorMessage(error, t))
-                } finally {
-                  setIsLoading(false)
-                }
-              }}
-            >
-              {t('vaultUi.retryMigration')}
-            </Button>
-          </Stack>
-        )}
         {isLoading ? (
           <InitializationState>
             <CircularProgress size={28} />
@@ -228,7 +181,7 @@ const Main = () => {
               >
                 {t('vaultUi.openFailed')} {initializationError}
               </ErrorAlert>
-              {vault.fileBackend && (
+              {!actionsBlocked && (
                 <Button color="error" onClick={() => setOpenReset(true)}>
                   {t('security.deleteVault')}
                 </Button>

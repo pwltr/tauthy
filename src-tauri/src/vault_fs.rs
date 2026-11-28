@@ -15,14 +15,6 @@ use tempfile::NamedTempFile;
 const TEMP_PREFIX: &str = ".tauthy-write-";
 const TEMP_RANDOM_LENGTH: usize = 16;
 
-pub(crate) const MIGRATION_COPY_FILES: &[&str] = &[
-  "vault-migration.stronghold",
-  "vault-migration.stronghold.migrating",
-  "vault-migration.stronghold.v2-backup",
-  "vault-migration.stronghold.backup",
-  "vault-migration.stronghold.password-migrating",
-];
-
 fn owned_temporary_name(name: &std::ffi::OsStr) -> bool {
   name.to_str().is_some_and(|name| {
     name.strip_prefix(TEMP_PREFIX).is_some_and(|suffix| {

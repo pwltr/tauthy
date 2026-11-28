@@ -1,58 +1,19 @@
 import { invoke } from '@tauri-apps/api/core'
-import { dataDir, join } from '@tauri-apps/api/path'
-import { exists, mkdir, remove } from '@tauri-apps/plugin-fs'
 
 import { VaultEntry } from '~/types'
 import { SYNC_COMPLETE_EVENT, syncInBackground } from '~/utils/sync'
-import { vaultErrorCode } from '~/utils/vaultErrors'
 import { VAULT_DATA_EVENT, resetBackupStatus } from '~/utils/backupStatus'
 
 export interface VaultStatus {
   status: 'locked' | 'unlocked'
-  lifecycle?:
-    | 'new'
-    | 'legacy'
-    | 'legacyMigrationPending'
-    | 'transactionPending'
-    | 'active'
-    | 'deleting'
-    | 'deleted'
+  lifecycle?: 'new' | 'transactionPending' | 'active' | 'deleting' | 'deleted'
   protectionHint?: 'password' | 'deviceCredential' | 'none' | null
-  usingLegacy?: boolean
   operation?: string | null
   phase?: string | null
-  migrationDeferred?: string | null
 }
 
 export const VAULT_PROTECTION_EVENT = 'tauthy:vault-protection'
 export const VAULT_LOCK_EVENT = 'tauthy:vault-lock'
-
-const appName = import.meta.env.DEV ? 'tauthy-dev' : 'tauthy'
-const vaultName = 'vault.stronghold'
-const dataDirectory = await join(await dataDir(), appName)
-const vaultPath = await join(dataDirectory, vaultName)
-const backupPath = await join(dataDirectory, `${vaultName}.backup`)
-const migrationPath = await join(dataDirectory, `${vaultName}.migrating`)
-const migrationBackupPath = await join(dataDirectory, `${vaultName}.v2-backup`)
-const passwordMigrationPath = await join(dataDirectory, `${vaultName}.password-migrating`)
-
-const removeIfExists = async (path: string) => {
-  if (await exists(path)) await remove(path)
-}
-
-export const setupVault = async () => {
-  const backend = await invoke<string>('vault_backend')
-  if (backend === 'fileV1') {
-    // Initialize exactly once before status/unlock. Failures are retained and
-    // shown by Main rather than breaking module evaluation or creating data.
-    return new Vault(undefined, true)
-  }
-  await mkdir(dataDirectory, { recursive: true })
-  // Compatibility hint for the unchanged legacy build only. File-vault
-  // builds never consult this preference as protection or lifecycle truth.
-  const passwordIsSet = localStorage.getItem('isPasswordSet') === 'true'
-  return new Vault(passwordIsSet ? undefined : '')
-}
 
 export class Vault {
   private ready: Promise<void>
@@ -60,16 +21,8 @@ export class Vault {
   private accountSession = 0
   private passwordProtected = false
 
-  constructor(
-    password?: string,
-    readonly fileBackend = false,
-  ) {
-    this.passwordProtected = !fileBackend && localStorage.getItem('isPasswordSet') === 'true'
-    this.ready = fileBackend
-      ? invoke<void>('vault_initialize')
-      : password === undefined
-        ? Promise.resolve()
-        : this.load(password)
+  constructor() {
+    this.ready = invoke<void>('vault_initialize')
     // Attach a handler immediately; Main will still receive the original error.
     void this.ready.catch(() => undefined)
   }
@@ -84,54 +37,23 @@ export class Vault {
   }
 
   async prepare(retry = false) {
-    if (retry && this.fileBackend) this.ready = invoke<void>('vault_initialize')
+    if (retry) this.ready = invoke<void>('vault_initialize')
     await this.ready
     const status = await this.getStatus()
-    if (!this.fileBackend) return status
     if (status.protectionHint != null) this.setProtection(status.protectionHint === 'password')
     if (status.lifecycle === 'new' || status.lifecycle === 'deleted') return status
     if (status.status === 'locked' && status.protectionHint === 'deviceCredential') {
       await this.unlock('')
       return this.getStatus()
     }
-    if (
-      status.status === 'locked' &&
-      (status.lifecycle === 'legacy' || status.lifecycle === 'legacyMigrationPending')
-    ) {
-      // Legacy protection is only known after authentication. Try passwordless
-      // startup; protected vaults continue through the ordinary unlock screen.
-      // Deferred sessions reopen legacy without retrying credential setup.
-      try {
-        await this.unlock('')
-        return this.getStatus()
-      } catch (error) {
-        if (vaultErrorCode(error) !== 'vaultAuthenticationFailed') throw error
-        return this.getStatus()
-      }
-    }
     return status
   }
 
   async create(password?: string) {
     await this.ready
-    if (this.fileBackend)
-      await invoke('vault_create', { password: password || null, confirmed: true })
-    else await this.unlock(password ?? '')
+    await invoke('vault_create', { password: password || null, confirmed: true })
     this.setProtection(!!password)
     await this.reset()
-  }
-
-  async retryMigration(password: string) {
-    await this.ready
-    this.invalidateCache()
-    await invoke('vault_migrate', { password })
-    const status = await this.getStatus()
-    this.setProtection(status.protectionHint === 'password')
-    return status
-  }
-
-  private load(password: string) {
-    return invoke<void>('vault_load', { password })
   }
 
   async checkVault() {
@@ -217,21 +139,9 @@ export class Vault {
   async destroy() {
     this.endAccountSession()
     await this.ready
-    if (this.fileBackend) {
-      await invoke('vault_delete', { confirmed: true })
-      resetBackupStatus()
-      this.invalidateCache()
-      this.setProtection(false)
-      return
-    }
-    await this.lock()
-    await Promise.all(
-      [vaultPath, backupPath, migrationPath, migrationBackupPath, passwordMigrationPath].map(
-        removeIfExists,
-      ),
-    )
-    localStorage.setItem('isPasswordSet', 'false')
+    await invoke('vault_delete', { confirmed: true })
     resetBackupStatus()
+    this.invalidateCache()
     this.setProtection(false)
   }
 
@@ -257,35 +167,24 @@ export class Vault {
   }
 
   async unlock(password: string, targetPassword?: string) {
-    // A failed unlock must not poison the startup promise and prevent retries.
-    if (this.fileBackend) {
-      await this.ready
-      const status = await this.getStatus()
-      const command = status.lifecycle === 'legacy' ? 'vault_migrate' : 'vault_load'
-      this.invalidateCache()
-      await invoke(
-        command,
-        targetPassword === undefined ? { password } : { password, targetPassword },
-      )
-      const opened = await this.getStatus()
-      this.setProtection(opened.protectionHint === 'password')
-      return
-    }
-    this.invalidateCache()
-    this.ready = this.load(password)
     await this.ready
+    this.invalidateCache()
+    await invoke(
+      'vault_load',
+      targetPassword === undefined ? { password } : { password, targetPassword },
+    )
+    const opened = await this.getStatus()
+    this.setProtection(opened.protectionHint === 'password')
   }
 
   async changePassword(password: string, currentPassword?: string) {
     await this.ready
     this.invalidateCache()
-    await invoke(
-      'vault_change_password',
-      this.fileBackend
-        ? { password: password || null, currentPassword: currentPassword ?? null, confirmed: true }
-        : { password },
-    )
-    if (!this.fileBackend) localStorage.setItem('isPasswordSet', String(!!password))
+    await invoke('vault_change_password', {
+      password: password || null,
+      currentPassword: currentPassword ?? null,
+      confirmed: true,
+    })
     this.setProtection(!!password)
   }
 
@@ -297,7 +196,6 @@ export class Vault {
     recovery: boolean
   }) {
     await this.ready
-    if (!this.fileBackend) throw { code: 'vaultUnsupportedEnvelope' }
     this.endAccountSession()
     await invoke('vault_import_foreign', {
       ...options,
@@ -314,6 +212,6 @@ export class Vault {
   }
 }
 
-export const vault = await setupVault()
+export const vault = new Vault()
 
 window.addEventListener(SYNC_COMPLETE_EVENT, () => vault.invalidateCache())

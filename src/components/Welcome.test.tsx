@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const vault = vi.hoisted(() => ({ fileBackend: true, prepare: vi.fn(), create: vi.fn() }))
+const vault = vi.hoisted(() => ({ prepare: vi.fn(), create: vi.fn() }))
 vi.mock('~/utils/storage', () => ({ vault }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => `translated ${key}` }),
@@ -27,7 +27,6 @@ describe('onboarding vault initialization', () => {
 
   beforeEach(() => {
     localStorage.clear()
-    vault.fileBackend = true
     vault.prepare.mockReset().mockResolvedValue({ lifecycle: 'new', status: 'locked' })
     vault.create.mockReset().mockResolvedValue(undefined)
   })
@@ -45,7 +44,7 @@ describe('onboarding vault initialization', () => {
     expect(localStorage.getItem('showWelcome')).toBe('false')
   })
 
-  it.each(['active', 'legacy', 'legacyMigrationPending', 'deleted', 'transactionPending'])(
+  it.each(['active', 'deleted', 'transactionPending'])(
     'does not recreate an existing or previously deleted vault (%s)',
     async (lifecycle) => {
       vault.prepare.mockResolvedValue({ lifecycle, status: 'locked' })
@@ -79,15 +78,6 @@ describe('onboarding vault initialization', () => {
     )
     expect(vault.create).not.toHaveBeenCalled()
     expect(localStorage.getItem('showWelcome')).not.toBe('false')
-  })
-
-  it('leaves released Stronghold onboarding unchanged', async () => {
-    vault.fileBackend = false
-    renderWelcome()
-    finish()
-    expect(await screen.findByText('Accounts')).toBeInTheDocument()
-    expect(vault.prepare).not.toHaveBeenCalled()
-    expect(vault.create).not.toHaveBeenCalled()
   })
 
   it('does not reopen onboarding after it has been completed', async () => {
