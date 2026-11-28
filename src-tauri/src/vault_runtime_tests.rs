@@ -1,5 +1,12 @@
 use super::*;
-use std::{collections::HashMap, fs};
+use std::{
+  collections::HashMap,
+  fs,
+  sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+  },
+};
 
 #[test]
 fn unsupported_cleanup_is_not_a_reconciliation_failure() {
@@ -396,6 +403,54 @@ fn save_fault_matrix_reopens_only_complete_old_or_new_records() {
     }
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
   }
+}
+
+#[test]
+fn failed_batch_commit_and_password_change_report_session_revocation() {
+  let directory = tempfile::tempdir().unwrap();
+  let notifications = Arc::new(AtomicUsize::new(0));
+  let counter = notifications.clone();
+  let runtime = Runtime::new(directory.path().into()).with_revocation_handler(move || {
+    counter.fetch_add(1, Ordering::Relaxed);
+  });
+  let mut keys = Keys::default();
+  runtime.create(Some("old"), &mut keys).unwrap();
+
+  assert!(matches!(
+    runtime.with_record_batch::<()>(|_, _| Err("network unavailable".into())),
+    Err(BatchError::Operation(_))
+  ));
+  assert!(!runtime.status().unwrap().locked);
+  assert_eq!(notifications.load(Ordering::Relaxed), 0);
+
+  let path = directory.path().join("vault.tauthy");
+  let bytes = fs::read(&path).unwrap();
+  let mut external = Envelope::read(bytes.as_slice())
+    .unwrap()
+    .unlock_password("old")
+    .unwrap();
+  external
+    .records
+    .insert(store_key_for(b"vault"), b"external edit".to_vec());
+  fs::write(&path, external.seal().unwrap()).unwrap();
+  assert!(matches!(
+    runtime.with_record_batch(|_, updates| {
+      updates.push(put(b"vault", b"stale edit"));
+      Ok(())
+    }),
+    Err(BatchError::Vault(Error::Transaction(
+      TxError::SourceChanged
+    )))
+  ));
+  assert!(runtime.status().unwrap().locked);
+  assert_eq!(notifications.load(Ordering::Relaxed), 1);
+
+  open(&runtime, &mut keys, Some("old"));
+  assert!(runtime
+    .change_password(Some("wrong"), None, true, &mut keys)
+    .is_err());
+  assert!(runtime.status().unwrap().locked);
+  assert_eq!(notifications.load(Ordering::Relaxed), 2);
 }
 
 #[test]

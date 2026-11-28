@@ -4,7 +4,7 @@
 //! issuing any other file-vault command.
 use serde::Serialize;
 use std::{fs::File, path::PathBuf, sync::Arc};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -19,8 +19,11 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct FileVaultState(Arc<Runtime>);
 impl FileVaultState {
-  pub(crate) fn new(directory: PathBuf) -> Self {
-    Self(Arc::new(Runtime::new(directory)))
+  pub(crate) fn new(directory: PathBuf, app: AppHandle) -> Self {
+    let runtime = Runtime::new(directory).with_revocation_handler(move || {
+      let _ = app.emit_to("main", "tauthy://vault-session-revoked", ());
+    });
+    Self(Arc::new(runtime))
   }
 }
 impl VaultAccess for FileVaultState {

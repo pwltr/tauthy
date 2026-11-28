@@ -1745,12 +1745,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@tauri-apps/plugin-updater@npm:^2.13.1":
-  version: 2.13.1
-  resolution: "@tauri-apps/plugin-updater@npm:2.13.1"
+"@tauri-apps/plugin-updater@npm:^2.14.1":
+  version: 2.14.1
+  resolution: "@tauri-apps/plugin-updater@npm:2.14.1"
   dependencies:
     "@tauri-apps/api": "npm:^2.12.0"
-  checksum: d85c4e48792726158489474f686f763c86614ba8bd4edb3ee70413a6b2e9c4fe1210033d163a2530de08e1766d532b71bac47f9fb9de066ab74b82daa73384b5
+  checksum: 183f18cd3e0e1e948bcaa5e99043abd9cd5cb1cc540c0bb40a6bc4615ec3a7ffc32c05463dff9a87bcd9278efe2ff3c16bd8eac887d1e3ea5173a8519857eec4
   languageName: node
   linkType: hard
 
@@ -6457,7 +6457,7 @@ __metadata:
     "@tauri-apps/plugin-os": "npm:^2.4.0"
     "@tauri-apps/plugin-process": "npm:^2.4.0"
     "@tauri-apps/plugin-shell": "npm:^2.4.0"
-    "@tauri-apps/plugin-updater": "npm:^2.13.1"
+    "@tauri-apps/plugin-updater": "npm:^2.14.1"
     "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^7.0.1"
     "@testing-library/react": "npm:^16.3.3"
