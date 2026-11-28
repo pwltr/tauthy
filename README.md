@@ -16,10 +16,6 @@ A private desktop authenticator that keeps your codes within reach.
 
 </div>
 
-> **Before updating to Tauthy 0.7.0**, export a backup of your accounts from your current app.
-> If the update won’t install or Tauthy can’t open your accounts afterward, follow the
-> [upgrade guide](#upgrading-to-070).
-
 ## Screenshots
 
 <div align="center">
@@ -54,6 +50,10 @@ deleted when no longer needed. The formats are documented in
 ## Installation
 
 [Download](https://github.com/pwltr/tauthy/releases/latest) or [Build it from source](./Build.md).
+
+> **Before updating to Tauthy 0.7.0**, export a backup of your accounts from your current app.
+> If the update won’t install or Tauthy can’t open your accounts afterward, follow the
+> [upgrade guide](#upgrading-to-070).
 
 ### Linux
 
