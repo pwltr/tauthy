@@ -10,7 +10,6 @@ import LinkIcon from '@mui/icons-material/Link'
 
 import { ImportFormat, ImportPreview, prepareImport } from '~/utils'
 import Modal from '~/components/Modal'
-import { traceImport } from '~/utils/importDiagnostics'
 import { recordDiagnostic } from '~/utils/diagnostics'
 import ListItem from '~/components/ListItem'
 import ImportPasswordModal from '~/components/modals/ImportPassword'
@@ -109,7 +108,6 @@ const ImportModal = ({
       onGoogle()
       return
     }
-    traceImport('pickerOpening')
     // Native pickers can return before React commits a state update. Keep the
     // selection synchronous so their change event never loses the format.
     selectedFormat.current = format
@@ -119,7 +117,6 @@ const ImportModal = ({
   }
 
   const showImportError = (err: unknown) => {
-    traceImport('importErrorShown')
     recordDiagnostic('import.error', err)
     const error =
       err instanceof Error && knownImportErrors.includes(err.message) ? err.message : 'importFailed'
@@ -173,18 +170,14 @@ const ImportModal = ({
             style={{ display: 'none' }}
             onChange={async (event) => {
               const input = event.currentTarget
-              traceImport('pickerReturned')
               const file = input.files?.[0]
               const format = selectedFormat.current
-              traceImport(file ? 'fileSelected' : 'noFileSelected')
-              if (!format) traceImport('formatMissing')
               if (format && file) {
                 recordDiagnostic('import.start')
                 try {
                   onReview(await prepareImport(file, format))
                 } catch (err) {
                   if (err instanceof Error && err.message === 'importPasswordRequired') {
-                    traceImport('passwordPrompt')
                     setPendingEncryptedImport({ file, format })
                   } else {
                     showImportError(err)

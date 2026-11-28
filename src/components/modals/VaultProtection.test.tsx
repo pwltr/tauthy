@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
 }))
 vi.mock('~/utils/storage', () => ({
-  vault: { fileBackend: true, changePassword: mocks.changePassword, isUnlocked: mocks.isUnlocked },
+  vault: { changePassword: mocks.changePassword, isUnlocked: mocks.isUnlocked },
 }))
 vi.mock('~/hooks/useVaultProtection', () => ({ useVaultProtection: () => true }))
 vi.mock('react-i18next', () => ({

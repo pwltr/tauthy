@@ -67,20 +67,6 @@ fn adapter() -> PlatformCredentials<FakeBackend> {
 }
 
 #[test]
-#[cfg(feature = "migration-test")]
-fn migration_test_credentials_never_select_the_regular_namespaces() {
-  let mut keys = adapter();
-  let id = identity();
-  for development in [true, false] {
-    keys.development = development;
-    let selected = keys.selector(&id).unwrap();
-    assert!(selected.0.starts_with("tauthy-migration-test"));
-    assert_ne!(selected.0, id.credential_selector(true).unwrap().0);
-    assert_ne!(selected.0, id.credential_selector(false).unwrap().0);
-  }
-}
-
-#[test]
 #[cfg(feature = "isolated-preview")]
 fn preview_credentials_never_select_the_regular_namespaces() {
   let mut keys = adapter();
@@ -224,10 +210,9 @@ fn coordinator_uses_adapter_for_creation_rotation_and_deletion() {
   let rotated = vault.rotate(None).unwrap();
   let mut keys = adapter();
   let mut hook = |_| Ok(());
-  let mut source = |_: &std::path::Path, _: &str| Ok(Records::default());
   let mut c = Coordinator::new(directory.path(), &mut keys, &mut hook);
   c.begin_create(&vault).unwrap();
-  let opened = c.resume(None, &mut source).unwrap();
+  let opened = c.resume(None).unwrap();
   assert!(opened.records.same_as(&vault.records));
   c.begin_rotation(&opened, &rotated).unwrap();
   let opened = c.resume_change(None, None).unwrap();

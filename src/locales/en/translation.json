@@ -45,8 +45,6 @@
     "later": "Later"
   },
   "vaultUi": {
-    "deferred": "Tauthy couldn’t finish setting up secure storage. Your accounts still work. Try again and allow access if prompted.",
-    "retryMigration": "Try again",
     "replaceTitle": "Replace vault from file",
     "replaceExplanation": "For recovery from a password-protected vault.tauthy file only. To add accounts from a backup, use Import instead. Device-protected files are not portable backups.",
     "replaceWarning": "This replaces all local accounts and disconnects sync. Cloud files are not deleted. Keep an independent export first; reconnect sync after replacement.",
@@ -61,7 +59,9 @@
     "createHint": "Choose a password, or leave it blank to open Tauthy without one."
   },
   "vaultErrors": {
-    "migrationRequired": "Complete the storage upgrade before changing protection or replacing the vault.",
+    "legacyUpgradeRequired": "Back up your vault files, then open and unlock Tauthy 0.6.0. Select Try again if Tauthy offers to retry the storage upgrade. Verify the upgrade has finished and your accounts are available before upgrading.",
+    "legacyRecoveryRequired": "Your previous vault needs recovery. Keep the original files. Restore a known-good backup, or recover a copy of the vault in Tauthy 0.6.0 before upgrading.",
+    "legacyExportRequired": "This Windows volume cannot complete the storage upgrade. Use Tauthy 0.6.0 on a supported local NTFS drive to finish it, or export your accounts from a working vault in v0.6.0 and restore them on a supported drive.",
     "authentication": "Incorrect password.",
     "corrupt": "The vault cannot be read. Restore an independent backup; do not delete the original.",
     "unsupported": "This vault format is not supported.",
@@ -74,7 +74,6 @@
     "credentialMalformed": "The stored device key cannot be read. It has not been overwritten.",
     "reconciliation": "Vault files do not match the saved transaction. Keep the files and recover from a backup.",
     "stagedCleanup": "The active vault is readable, but vault.pending.tauthy could not be safely cleaned up. Keep the files for recovery.",
-    "copyCleanup": "A legacy migration working copy could not be safely cleaned up. Keep the files for recovery.",
     "preparation": "An interrupted protection change or import needs its original passwords and confirmation to resume.",
     "tooLarge": "The vault exceeds the supported size limit.",
     "emptyPassword": "Choose a nonempty password or device protection.",

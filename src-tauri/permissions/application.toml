@@ -7,7 +7,6 @@ description = "Application commands available only to the main window."
 commands.allow = [
   "startup_ready",
   "quick_picker_configure",
-  "import_diagnostic",
   "decrypt_aegis_vault",
   "decrypt_ente_export",
   "decrypt_proton_export",
@@ -18,7 +17,6 @@ commands.allow = [
   "menu_set_enabled",
   "vault_initialize",
   "vault_create",
-  "vault_migrate",
   "vault_delete",
   "vault_import_foreign",
   "vault_load",
@@ -26,7 +24,6 @@ commands.allow = [
   "vault_get",
   "vault_save",
   "vault_unload",
-  "vault_backend",
   "vault_status",
   "pubky_sync_start",
   "pubky_sync_poll",
