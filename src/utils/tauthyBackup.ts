@@ -1,6 +1,7 @@
 import type { TauthyBackupEntryV1, TauthyBackupV1, VaultEntry } from '~/types'
 import { customTotp, DEFAULT_TOTP, parseTotpSettings, sameTotpSettings } from '~/utils/totp'
 import { generateUUID } from '~/utils/helpers'
+import { parseImportRows, type ImportRow } from '~/utils/importEntries'
 
 export const TAUTHY_BACKUP_FORMAT = 'tauthy-backup'
 export const TAUTHY_BACKUP_VERSION = 1
@@ -75,20 +76,25 @@ const validateBackupEntry = (entry: unknown): entry is TauthyBackupEntryV1 => {
   )
 }
 
-const assertUniqueIds = (entries: Array<{ uuid: string }>) => {
+const assertUniqueIds = (entries: unknown[]) => {
   const ids = new Set<string>()
   for (const entry of entries) {
-    if (ids.has(entry.uuid)) throw Error('importTauthyDuplicateIds')
-    ids.add(entry.uuid)
+    if (!isRecord(entry) || typeof entry.id !== 'string' || !entry.id) continue
+    if (ids.has(entry.id)) throw Error('importTauthyDuplicateIds')
+    ids.add(entry.id)
   }
+}
+
+const uniqueId = (id: string, ids: Set<string>) => {
+  while (ids.has(id)) id = generateUUID()
+  ids.add(id)
+  return id
 }
 
 const repairDuplicateIds = (entries: VaultEntry[]) => {
   const ids = new Set<string>()
   return entries.map((entry) => {
-    let uuid = entry.uuid
-    while (ids.has(uuid)) uuid = generateUUID()
-    ids.add(uuid)
+    const uuid = uniqueId(entry.uuid, ids)
     return uuid === entry.uuid ? entry : { ...entry, uuid }
   })
 }
@@ -116,19 +122,26 @@ export const createTauthyBackup = (
   entries: repairDuplicateIds(entries).map(backupEntry),
 })
 
-export const parseTauthyBackup = (value: unknown): VaultEntry[] => {
+export const parseTauthyBackup = (value: unknown): ImportRow<VaultEntry>[] => {
+  const getLabel = (entry: unknown) => (isRecord(entry) ? entry.name : undefined)
   if (Array.isArray(value)) {
-    if (value.length === 0 || !value.every(validateVaultEntry)) throw Error('importFailed')
-    const entries = value.map((entry) => ({
-      uuid: entry.uuid,
-      name: entry.name,
-      secret: entry.secret,
-      issuer: optionalValue(entry.issuer),
-      group: optionalValue(entry.group),
-      icon: optionalValue(entry.icon),
-      ...(entry.totp ? customTotp(entry.totp) : {}),
-    }))
-    return repairDuplicateIds(entries)
+    const ids = new Set<string>()
+    return parseImportRows(
+      value,
+      (entry) => {
+        if (!validateVaultEntry(entry)) throw Error('importFailed')
+        return {
+          uuid: uniqueId(entry.uuid, ids),
+          name: entry.name,
+          secret: entry.secret,
+          issuer: optionalValue(entry.issuer),
+          group: optionalValue(entry.group),
+          icon: optionalValue(entry.icon),
+          ...(entry.totp ? customTotp(entry.totp) : {}),
+        }
+      },
+      getLabel,
+    )
   }
 
   if (!isRecord(value) || value.format !== TAUTHY_BACKUP_FORMAT) throw Error('importFailed')
@@ -142,28 +155,32 @@ export const parseTauthyBackup = (value: unknown): VaultEntry[] => {
   if (
     value.version !== TAUTHY_BACKUP_VERSION ||
     !isIsoUtcTimestamp(value.exportedAt) ||
-    !Array.isArray(value.entries) ||
-    value.entries.length === 0 ||
-    !value.entries.every(validateBackupEntry)
+    !Array.isArray(value.entries)
   ) {
     throw Error('importFailed')
   }
 
-  const entries = value.entries.map((entry) => ({
-    uuid: entry.id,
-    name: entry.name,
-    secret: entry.otp.secret,
-    issuer: optionalValue(entry.issuer),
-    group: optionalValue(entry.group),
-    icon: entry.icon?.base64,
-    ...customTotp({
-      algorithm: entry.otp.algorithm,
-      digits: entry.otp.digits,
-      period: entry.otp.period,
-    }),
-  }))
-  assertUniqueIds(entries)
-  return entries
+  assertUniqueIds(value.entries)
+  return parseImportRows(
+    value.entries,
+    (entry) => {
+      if (!validateBackupEntry(entry)) throw Error('importFailed')
+      return {
+        uuid: entry.id,
+        name: entry.name,
+        secret: entry.otp.secret,
+        issuer: optionalValue(entry.issuer),
+        group: optionalValue(entry.group),
+        icon: entry.icon?.base64,
+        ...customTotp({
+          algorithm: entry.otp.algorithm,
+          digits: entry.otp.digits,
+          period: entry.otp.period,
+        }),
+      }
+    },
+    getLabel,
+  )
 }
 
 const entriesEqual = (left: VaultEntry, right: VaultEntry) =>

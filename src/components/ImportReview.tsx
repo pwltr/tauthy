@@ -33,6 +33,12 @@ const formatNames = {
   tauthy: 'Tauthy',
 }
 
+const skipReasons = {
+  unsupportedOtp: 'modals.importSkippedUnsupportedOtp',
+  invalidEntry: 'modals.importSkippedInvalidEntry',
+  invalidSecret: 'modals.importSkippedInvalidSecret',
+} as const
+
 const ImportReview = () => {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -122,7 +128,9 @@ const ImportReview = () => {
       <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, my: 2 }}>
         <Chip
           size="small"
-          label={t('modals.importPreviewTotal', { total: preview.entries.length })}
+          label={t('modals.importPreviewTotal', {
+            total: preview.entries.length + preview.skipped.length,
+          })}
           sx={{ bgcolor: (theme) => alpha(theme.palette.text.primary, 0.1), color: 'text.primary' }}
         />
         <Chip
@@ -140,6 +148,14 @@ const ImportReview = () => {
             }}
           />
         )}
+        {preview.skipped.length > 0 && (
+          <Chip
+            size="small"
+            color="warning"
+            variant="outlined"
+            label={t('modals.importPreviewSkipped', { total: preview.skipped.length })}
+          />
+        )}
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
@@ -147,6 +163,26 @@ const ImportReview = () => {
           disablePadding
           sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, py: 0.5, pr: 0.5 }}
         >
+          {preview.skipped.map(({ position, label, reason }) => {
+            const entry = t('modals.importPreviewEntry', { position })
+            return (
+              <ListItem
+                key={`skipped-${position}`}
+                sx={{
+                  borderRadius: 1.5,
+                  minHeight: 64,
+                  px: 1.5,
+                  bgcolor: (theme) => alpha(theme.palette.warning.main, 0.1),
+                }}
+              >
+                <ListItemText
+                  sx={{ overflowWrap: 'anywhere' }}
+                  primary={label ? t('modals.importPreviewNamedEntry', { entry, label }) : entry}
+                  secondary={t(skipReasons[reason])}
+                />
+              </ListItem>
+            )
+          })}
           {preview.entries.map((entry, index) => (
             <ListItem
               key={`${entry.uuid}-${index}`}
