@@ -5,6 +5,8 @@ use crate::{
 };
 use std::io::{Cursor, Write};
 
+const SNAPSHOT: &[u8] = b"PARTI\x03\x00previous vault";
+
 fn write(directory: &Path, name: &str, bytes: &[u8]) {
   let mut file = File::create(directory.join(name)).unwrap();
   file.write_all(bytes).unwrap();
@@ -291,22 +293,40 @@ fn previous_vault_artifacts_require_an_upgrade_without_changing_files() {
   for name in PREVIOUS_VAULT_FILES {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(inspect(dir.path()).unwrap().lifecycle, Lifecycle::New);
-    write(dir.path(), name, b"previous vault");
+    write(dir.path(), name, SNAPSHOT);
     let expected = if *name == PREVIOUS_VAULT_SOURCE {
       Error::LegacyUpgradeRequired
     } else {
       Error::LegacyRecoveryRequired
     };
     assert_eq!(inspect(dir.path()), Err(expected));
-    assert_eq!(fs::read(dir.path().join(name)).unwrap(), b"previous vault");
+    assert_eq!(fs::read(dir.path().join(name)).unwrap(), SNAPSHOT);
   }
+}
+
+#[test]
+fn invalid_or_truncated_canonical_headers_route_to_recovery() {
+  let directory = tempfile::tempdir().unwrap();
+  let dir = directory.path();
+  write(dir, "vault.stronghold.v2-backup", b"PARTI\x02\x00backup");
+  for bytes in [
+    b"PARTI\x03".as_slice(),
+    b"invalid",
+    b"PARTI\x04\x00unsupported",
+  ] {
+    write(dir, PREVIOUS_VAULT_SOURCE, bytes);
+    assert_eq!(inspect(dir), Err(Error::LegacyRecoveryRequired));
+    assert_eq!(fs::read(dir.join(PREVIOUS_VAULT_SOURCE)).unwrap(), bytes);
+  }
+  write(dir, PREVIOUS_VAULT_SOURCE, b"PARTI\x02\x00snapshot");
+  assert_eq!(inspect(dir), Err(Error::LegacyUpgradeRequired));
 }
 
 #[test]
 fn interrupted_migrations_require_an_upgrade_even_with_a_current_envelope() {
   let dir = tempfile::tempdir().unwrap();
   let vault = candidate(true);
-  write(dir.path(), "vault.stronghold", b"previous vault");
+  write(dir.path(), PREVIOUS_VAULT_SOURCE, SNAPSHOT);
   for phase in [
     Phase::MigrationDeferred,
     Phase::InstalledVerified,
@@ -321,19 +341,44 @@ fn interrupted_migrations_require_an_upgrade_even_with_a_current_envelope() {
 }
 
 #[test]
-fn a_deferred_migration_without_its_source_requires_recovery() {
-  let dir = tempfile::tempdir().unwrap();
-  write(dir.path(), PREVIOUS_VAULT_SOURCE, b"previous vault");
-  journal(
-    dir.path(),
-    &candidate(true),
-    Operation::Migrate,
-    Phase::MigrationDeferred,
-  );
-  fs::rename(
-    dir.path().join(PREVIOUS_VAULT_SOURCE),
-    dir.path().join("vault.stronghold.retired"),
-  )
-  .unwrap();
-  assert_eq!(inspect(dir.path()), Err(Error::LegacyRecoveryRequired));
+fn interrupted_migrations_require_the_source_used_at_that_phase() {
+  let vault = candidate(true);
+  let envelope = vault.seal().unwrap();
+  for (phase, artifact, retired_allowed) in [
+    (Phase::MigrationDeferred, None, false),
+    (
+      Phase::FilePrepareIntent,
+      Some("vault.pending.tauthy"),
+      false,
+    ),
+    (Phase::InstallIntent, Some("vault.pending.tauthy"), false),
+    (Phase::InstalledVerified, Some("vault.tauthy"), false),
+    (Phase::RetireIntent, Some("vault.tauthy"), true),
+    (Phase::Retired, Some("vault.tauthy"), true),
+  ] {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    write(dir, PREVIOUS_VAULT_SOURCE, SNAPSHOT);
+    journal(dir, &vault, Operation::Migrate, phase);
+    if let Some(name) = artifact {
+      write(dir, name, &envelope);
+    }
+    fs::rename(
+      dir.join(PREVIOUS_VAULT_SOURCE),
+      dir.join(PREVIOUS_VAULT_RETIRED),
+    )
+    .unwrap();
+    let expected = if retired_allowed {
+      Error::LegacyUpgradeRequired
+    } else {
+      Error::LegacyRecoveryRequired
+    };
+    assert_eq!(inspect(dir), Err(expected), "{phase:?}");
+    fs::remove_file(dir.join(PREVIOUS_VAULT_RETIRED)).unwrap();
+    assert_eq!(
+      inspect(dir),
+      Err(Error::LegacyRecoveryRequired),
+      "{phase:?}"
+    );
+  }
 }

@@ -4,6 +4,7 @@
 //! The coordinator must authenticate and complete a transaction before edits.
 use std::{
   fs::{self, File},
+  io::{self, Read},
   path::Path,
 };
 
@@ -111,12 +112,13 @@ fn fingerprint_error(error: vault_transaction::Error) -> Error {
 }
 
 pub(crate) const PREVIOUS_VAULT_SOURCE: &str = "vault.stronghold";
+const PREVIOUS_VAULT_RETIRED: &str = "vault.stronghold.retired";
 
-// Recognize previous vault artifacts by name only. They prevent creation of a
-// blank vault over an unmigrated installation and remain in the deletion inventory.
+// These names guard against creating a new vault over an older installation
+// and remain in the explicit deletion inventory.
 pub(crate) const PREVIOUS_VAULT_FILES: &[&str] = &[
   PREVIOUS_VAULT_SOURCE,
-  "vault.stronghold.retired",
+  PREVIOUS_VAULT_RETIRED,
   "vault.stronghold.backup",
   "vault.stronghold.v2-backup",
   "vault.stronghold.migrating",
@@ -127,6 +129,18 @@ pub(crate) const PREVIOUS_VAULT_FILES: &[&str] = &[
   "vault-migration.stronghold.backup",
   "vault-migration.stronghold.password-migrating",
 ];
+
+fn legacy_snapshot_guidance(mut file: File) -> Error {
+  let mut header = [0; 7];
+  match file.read_exact(&mut header) {
+    Ok(()) if matches!(&header, b"PARTI\x02\x00" | b"PARTI\x03\x00") => {
+      Error::LegacyUpgradeRequired
+    }
+    Ok(()) => Error::LegacyRecoveryRequired,
+    Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Error::LegacyRecoveryRequired,
+    Err(_) => Error::Io,
+  }
+}
 
 pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
   let journal = vault_journal::read(directory).map_err(Error::Journal)?;
@@ -154,17 +168,11 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
     .as_ref()
     .filter(|j| j.operation == Operation::Migrate && j.phase != Phase::Completed)
   {
-    if matches!(
-      journal.phase,
-      Phase::MigrationDeferred
-        | Phase::Prepared
-        | Phase::CredentialStageIntent
-        | Phase::CredentialVerified
-    ) && open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?.is_none()
-    {
-      return Err(Error::LegacyRecoveryRequired);
+    let mut source = open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?;
+    if source.is_none() && matches!(journal.phase, Phase::RetireIntent | Phase::Retired) {
+      source = open_regular(&directory.join(PREVIOUS_VAULT_RETIRED))?;
     }
-    return Err(Error::LegacyUpgradeRequired);
+    return Err(source.map_or(Error::LegacyRecoveryRequired, legacy_snapshot_guidance));
   }
   let active = identity_hint(&directory.join("vault.tauthy"))?;
   let Some(journal) = journal else {
@@ -173,8 +181,8 @@ pub(crate) fn inspect(directory: &Path) -> Result<Metadata, Error> {
     if active.is_some() {
       return Err(Error::ReconciliationFailed);
     }
-    if open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))?.is_some() {
-      return Err(Error::LegacyUpgradeRequired);
+    if let Some(file) = open_regular(&directory.join(PREVIOUS_VAULT_SOURCE))? {
+      return Err(legacy_snapshot_guidance(file));
     }
     for name in PREVIOUS_VAULT_FILES
       .iter()

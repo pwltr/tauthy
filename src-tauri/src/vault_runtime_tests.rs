@@ -31,12 +31,12 @@ fn unsupported_cleanup_reports_legacy_recovery_without_touching_the_source() {
     ),
   ] {
     let path = directory.path().join(filename);
-    fs::write(&path, b"legacy bytes").unwrap();
+    fs::write(&path, b"PARTI\x03\x00legacy bytes").unwrap();
     assert_eq!(
       cleanup_error(directory.path(), std::io::ErrorKind::Unsupported.into()),
       Error::Metadata(expected)
     );
-    assert_eq!(fs::read(&path).unwrap(), b"legacy bytes");
+    assert_eq!(fs::read(&path).unwrap(), b"PARTI\x03\x00legacy bytes");
     fs::remove_file(path).unwrap();
   }
 }
