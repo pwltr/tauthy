@@ -70,6 +70,12 @@ const Buttons = styled('div')`
   margin-top: 1rem;
 `
 
+const normalizeSecret = (secret: string) =>
+  secret
+    .replace(/[\t\n\f\r ]/g, '')
+    .replace(/[a-z]/g, (character) => character.toUpperCase())
+    .replace(/=+$/, '')
+
 const Edit = () => {
   const { id } = useParams() as { id: string }
   const { t } = useTranslation()
@@ -124,13 +130,11 @@ const Edit = () => {
     inFlight.current = true
     setBusy(true)
     try {
-      const normalize = (secret: string) =>
-        secret.replace(/\s/g, '').toUpperCase().replace(/=+$/, '')
       const changes: Partial<FormData> = {}
       for (const field of ['name', 'issuer', 'group', 'icon'] as const) {
         if (form[field] !== (initial[field] ?? '')) changes[field] = form[field]
       }
-      if (normalize(form.secret) !== normalize(initial.secret)) {
+      if (normalizeSecret(form.secret) !== normalizeSecret(initial.secret)) {
         const accepted = await confirm(t('edit.secretConfirm'), {
           title: t('edit.secretTitle'),
           kind: 'warning',

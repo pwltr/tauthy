@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { VaultEntry } from '~/types'
 import { SYNC_COMPLETE_EVENT, syncInBackground } from '~/utils/sync'
@@ -17,14 +18,26 @@ export const VAULT_LOCK_EVENT = 'tauthy:vault-lock'
 
 export class Vault {
   private ready: Promise<void>
+  private sessionListener?: Promise<UnlistenFn>
   private cachedRecord?: Promise<string>
   private accountSession = 0
   private passwordProtected = false
 
   constructor() {
-    this.ready = invoke<void>('vault_initialize')
+    this.ready = this.initialize()
     // Attach a handler immediately; Main will still receive the original error.
     void this.ready.catch(() => undefined)
+  }
+
+  private async initialize() {
+    this.sessionListener ??= listen<void>('tauthy://vault-session-revoked', () => {
+      this.endAccountSession()
+    }).catch((error) => {
+      this.sessionListener = undefined
+      throw error
+    })
+    await this.sessionListener
+    await invoke<void>('vault_initialize')
   }
 
   hasPassword() {
@@ -37,7 +50,7 @@ export class Vault {
   }
 
   async prepare(retry = false) {
-    if (retry) this.ready = invoke<void>('vault_initialize')
+    if (retry) this.ready = this.initialize()
     await this.ready
     const status = await this.getStatus()
     if (status.protectionHint != null) this.setProtection(status.protectionHint === 'password')
