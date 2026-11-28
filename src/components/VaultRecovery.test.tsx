@@ -7,7 +7,7 @@ import { AppBarTitleContext } from '~/context'
 vi.mock('@tauri-apps/plugin-os', () => ({ type: () => 'linux' }))
 const mocks = vi.hoisted(() => ({ status: vi.fn(), importForeign: vi.fn(), open: vi.fn() }))
 vi.mock('~/utils/storage', () => ({
-  vault: { fileBackend: true, getStatus: mocks.status, importForeign: mocks.importForeign },
+  vault: { getStatus: mocks.status, importForeign: mocks.importForeign },
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: mocks.open }))
 vi.mock('~/hooks/useVaultProtection', () => ({ useVaultProtection: () => true }))

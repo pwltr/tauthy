@@ -53,7 +53,7 @@ const PasswordModal = ({ open, onClose }: { open: boolean; onClose: () => void }
     } catch (err) {
       console.error(err)
       setError(vaultErrorMessage(err, t))
-      if (vault.fileBackend && !(await vault.isUnlocked().catch(() => false))) {
+      if (!(await vault.isUnlocked().catch(() => false))) {
         toast.error(vaultErrorMessage(err, t))
         onClose()
         navigate('/unlock')
@@ -71,7 +71,7 @@ const PasswordModal = ({ open, onClose }: { open: boolean; onClose: () => void }
         if (!busy) onClose()
       }}
     >
-      {vault.fileBackend && isPasswordSet && (
+      {isPasswordSet && (
         <TextField
           type="password"
           label={t('modals.currentPassword')}

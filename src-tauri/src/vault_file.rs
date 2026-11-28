@@ -36,6 +36,12 @@ pub(crate) enum Protection {
   Credential,
 }
 
+/// Vault v1 stores each named record under its existing 24-byte identifier.
+pub(crate) fn store_key_for(name: &[u8]) -> Vec<u8> {
+  let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA512, name);
+  ring::hmac::sign(&key, name).as_ref()[..24].to_vec()
+}
+
 /// Values, including unknown records, are cleared on drop. Never derive Debug.
 #[derive(Default)]
 pub(crate) struct Records(BTreeMap<Vec<u8>, Vec<u8>>);

@@ -4,8 +4,7 @@ use std::cell::RefCell;
 use zeroize::Zeroizing;
 
 use crate::{
-  legacy_vault,
-  vault_file::Records,
+  vault_file::{store_key_for, Records},
   vault_runtime::{Runtime, Update},
 };
 
@@ -25,31 +24,6 @@ pub(crate) trait VaultAccess {
   ) -> Result<T, String>;
 }
 
-impl RecordAccess for legacy_vault::UnlockedVault {
-  fn get_record(&self, name: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    self.get_record(name)
-  }
-  fn save_records(&self, updates: Vec<RecordUpdate<'_>>) -> Result<(), String> {
-    for (name, value) in updates {
-      match value {
-        Some(value) => self.put_record(name, value)?,
-        None => self.delete_record(name)?,
-      }
-    }
-    self.commit()
-  }
-}
-
-impl VaultAccess for legacy_vault::VaultState {
-  fn with_records<T>(
-    &self,
-    operation: impl FnOnce(&dyn RecordAccess) -> Result<T, String>,
-  ) -> Result<T, String> {
-    self.with_unlocked(|vault| operation(vault))
-  }
-}
-
-#[cfg_attr(not(feature = "file-vault"), allow(dead_code))]
 struct FileBatch<'a> {
   records: &'a Records,
   updates: RefCell<Vec<Update>>,
@@ -68,7 +42,7 @@ impl RecordAccess for FileBatch<'_> {
     Ok(
       self
         .records
-        .get(&legacy_vault::store_key_for(name))
+        .get(&store_key_for(name))
         .map(|value| value.to_vec()),
     )
   }
@@ -110,10 +84,7 @@ impl VaultAccess for Runtime {
   }
 }
 
-#[cfg(feature = "file-vault")]
 pub(crate) type ApplicationVault = crate::vault_commands::FileVaultState;
-#[cfg(not(feature = "file-vault"))]
-pub(crate) type ApplicationVault = legacy_vault::VaultState;
 
 pub(crate) fn account_record(state: &impl VaultAccess) -> Result<Option<String>, String> {
   let result = state.with_records(|vault| {

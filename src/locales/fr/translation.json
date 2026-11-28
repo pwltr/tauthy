@@ -45,8 +45,6 @@
     "later": "Plus tard"
   },
   "vaultUi": {
-    "deferred": "Tauthy n’a pas pu terminer la configuration du stockage sécurisé. Vos comptes fonctionnent toujours. Réessayez et autorisez l’accès si le système vous le demande.",
-    "retryMigration": "Réessayer",
     "replaceTitle": "Remplacer le coffre depuis un fichier",
     "replaceExplanation": "Pour récupérer un fichier vault.tauthy protégé par mot de passe uniquement. Pour ajouter des comptes depuis une sauvegarde, utilisez Importer. Les fichiers protégés par un appareil ne sont pas des sauvegardes portables.",
     "replaceWarning": "Tous les comptes locaux seront remplacés et la synchronisation déconnectée. Les fichiers cloud ne seront pas supprimés. Conservez d'abord un export indépendant, puis reconnectez la synchronisation.",
@@ -61,7 +59,9 @@
     "createHint": "Choisissez un mot de passe ou laissez le champ vide pour ouvrir Tauthy sans mot de passe."
   },
   "vaultErrors": {
-    "migrationRequired": "Terminez la mise à jour du stockage avant de changer la protection ou de remplacer le coffre.",
+    "legacyUpgradeRequired": "Sauvegardez les fichiers du coffre, puis ouvrez Tauthy 0.6.0 et déverrouillez le coffre. Sélectionnez « Réessayer » si Tauthy propose de relancer la mise à jour du stockage. Vérifiez que celle-ci est terminée et que vos comptes sont accessibles avant de mettre à jour l’application.",
+    "legacyRecoveryRequired": "Votre ancien coffre doit être récupéré. Conservez les fichiers d’origine. Restaurez une sauvegarde fiable ou récupérez une copie du coffre dans Tauthy 0.6.0 avant la mise à jour.",
+    "legacyExportRequired": "Ce volume Windows ne permet pas de terminer la mise à jour du stockage. Terminez-la avec Tauthy 0.6.0 sur un lecteur NTFS local pris en charge, ou exportez vos comptes depuis un coffre fonctionnel dans v0.6.0 et restaurez-les sur un lecteur pris en charge.",
     "authentication": "Mot de passe incorrect.",
     "corrupt": "Le coffre est illisible. Restaurez une sauvegarde indépendante sans supprimer l'original.",
     "unsupported": "Ce format de coffre n'est pas pris en charge.",
@@ -74,7 +74,6 @@
     "credentialMalformed": "La clé enregistrée est illisible. Elle n'a pas été remplacée.",
     "reconciliation": "Les fichiers du coffre ne correspondent pas à la transaction enregistrée. Conservez-les et restaurez une sauvegarde.",
     "stagedCleanup": "Le coffre actif est lisible, mais vault.pending.tauthy n'a pas pu être nettoyé en toute sécurité. Conservez les fichiers pour la récupération.",
-    "copyCleanup": "Une copie de travail de migration n'a pas pu être nettoyée en toute sécurité. Conservez les fichiers pour la récupération.",
     "preparation": "Une modification de protection ou un import interrompu nécessite les mots de passe d'origine et une confirmation.",
     "tooLarge": "Le coffre dépasse la taille prise en charge.",
     "emptyPassword": "Choisissez un mot de passe non vide ou la protection de l'appareil.",

@@ -96,12 +96,8 @@ const Welcome = () => {
     setBusy(true)
     setError('')
     try {
-      if (vault.fileBackend) {
-        // The first action creates storage only for a genuinely new vault.
-        // Pending operations resume through prepare(), never a second create.
-        const status = await vault.prepare()
-        if (status.lifecycle === 'new') await vault.create()
-      }
+      const status = await vault.prepare()
+      if (status.lifecycle === 'new') await vault.create()
       // Only this screen transitions; the rest of the app keeps its normal routing.
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false) {
         setLeaving(true)
