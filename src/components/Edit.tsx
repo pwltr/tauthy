@@ -18,13 +18,7 @@ import { editCode } from '~/utils'
 import { deleteAccountWithUndo } from '~/utils/accountDeletion'
 import IconsModal from '~/components/modals/Icons'
 import TotpFields from '~/components/TotpFields'
-import {
-  customTotp,
-  DEFAULT_TOTP,
-  normalizeTotpSecret,
-  parseTotpSettings,
-  sameTotpSettings,
-} from '~/utils/totp'
+import { customTotp, DEFAULT_TOTP, parseTotpSettings, sameTotpSettings } from '~/utils/totp'
 import type { AccountChanges, FormData, VaultEntry } from '~/types'
 
 const IconWrapper = styled('div')`
@@ -77,6 +71,12 @@ const Buttons = styled('div')`
   grid-gap: 1rem;
   margin-top: 1rem;
 `
+
+const normalizeSecret = (secret: string) =>
+  secret
+    .replace(/[\t\n\f\r ]/g, '')
+    .replace(/[a-z]/g, (character) => character.toUpperCase())
+    .replace(/=+$/, '')
 
 const Edit = () => {
   const { id } = useParams() as { id: string }
@@ -141,7 +141,7 @@ const Edit = () => {
       for (const field of ['name', 'issuer', 'group', 'icon'] as const) {
         if (form[field] !== (initial[field] ?? '')) changes[field] = form[field]
       }
-      const secretChanged = normalizeTotpSecret(form.secret) !== normalizeTotpSecret(initial.secret)
+      const secretChanged = normalizeSecret(form.secret) !== normalizeSecret(initial.secret)
       const settingsChanged = !sameTotpSettings(form.totp, initial.totp)
       if (secretChanged || settingsChanged) {
         const accepted = await confirm(
