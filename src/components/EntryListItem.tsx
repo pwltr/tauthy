@@ -72,6 +72,14 @@ const Name = styled('span')(
   `,
 )
 
+const Group = styled('span')(({ theme }) => ({
+  display: 'block',
+  color: theme.palette.text.secondary,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}))
+
 const Token = styled('span')(
   ({ theme }) => `
     color: ${theme.palette.primary.main};
@@ -101,6 +109,7 @@ const EntryListItem = ({
   const navigate = useNavigate()
   const { minimizeOnCopy } = useContext(AppSettingsContext)
   const { groupByTwos } = useContext(ListOptionsContext)
+  const group = item.group?.trim()
 
   const onCopy = async (token: string) => {
     await copyToClipboard(token)
@@ -220,7 +229,12 @@ const EntryListItem = ({
                 secondary: { sx: { fontSize: 20 } },
               }}
               primary={
-                <Name>{`${item.issuer ?? ''} ${item.issuer ? `(${item.name})` : item.name}`}</Name>
+                <>
+                  <Name>{`${item.issuer ?? ''} ${
+                    item.issuer ? `(${item.name})` : item.name
+                  }`}</Name>
+                  {group && <Group>{group}</Group>}
+                </>
               }
               secondary={<Token>{formatCode(item.token ?? '', groupByTwos)}</Token>}
             />

@@ -96,7 +96,11 @@
   },
   "codes": {
     "empty": "<add>Añadir entrada</add>, <import>importar una copia de seguridad</import> o <sync>conectar la sincronización</sync>",
-    "invalid": "Secreto incorrecto"
+    "invalid": "Secreto incorrecto",
+    "filterByGroup": "Filtrar por grupo",
+    "allAccounts": "Todas las cuentas",
+    "ungrouped": "Sin grupo",
+    "noResults": "No hay cuentas que coincidan"
   },
   "contextMenu": {
     "copyCode": "Copiar código",

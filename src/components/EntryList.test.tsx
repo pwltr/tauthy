@@ -50,7 +50,7 @@ vi.mock('~/utils', () => ({
 import EntryList from '~/components/EntryList'
 import { AppSettingsContext, SearchContext } from '~/context'
 
-describe('single-result copy shortcut', () => {
+describe('account list', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => {
       if (vi.isMockFunction(mock)) mock.mockReset()
@@ -62,6 +62,45 @@ describe('single-result copy shortcut', () => {
     })
     mocks.menuGet.mockImplementation(async () => ({ setEnabled: mocks.menuSetEnabled }))
     mocks.confirm.mockResolvedValue(false)
+  })
+
+  it('combines group filtering with search and falls back to all accounts if a group disappears', () => {
+    const entries = [
+      { uuid: 'alice', name: 'Alice', group: 'Work', secret: 'secret', token: '123456' },
+      { uuid: 'bob', name: 'Bob', group: ' work ', secret: 'secret', token: '234567' },
+      { uuid: 'charlie', name: 'Charlie', group: 'Personal', secret: 'secret', token: '345678' },
+      { uuid: 'dana', name: 'Dana', secret: 'secret', token: '456789' },
+    ]
+    const view = (searchTerm: string, accounts = entries) => (
+      <MemoryRouter>
+        <SearchContext.Provider value={{ searchTerm, setSearch: vi.fn() }}>
+          <EntryList entries={accounts} />
+        </SearchContext.Provider>
+      </MemoryRouter>
+    )
+    const { container, rerender } = render(view(''))
+    const filter = screen.getByRole('combobox', { name: 'codes.filterByGroup' })
+    const accounts = () => [...container.querySelectorAll('[data-code-row]')]
+
+    expect(accounts()).toHaveLength(4)
+    fireEvent.change(filter, { target: { value: 'group:work' } })
+    expect(accounts()).toHaveLength(2)
+    expect(accounts()[0]).toHaveTextContent('Alice')
+    expect(accounts()[1]).toHaveTextContent('Bob')
+
+    rerender(view('alice'))
+    expect(accounts()).toHaveLength(1)
+    fireEvent.keyDown(window, { key: 'c', metaKey: true })
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith('123456')
+
+    rerender(view('charlie'))
+    expect(screen.getByRole('status')).toHaveTextContent('codes.noResults')
+
+    rerender(view('', entries.slice(2)))
+    expect(filter).toHaveValue('')
+    fireEvent.change(filter, { target: { value: 'group:' } })
+    expect(accounts()).toHaveLength(1)
+    expect(accounts()[0]).toHaveTextContent('Dana')
   })
 
   it.each(['staem', 'stae'])('finds Steam for %s and copies the matching account', (searchTerm) => {

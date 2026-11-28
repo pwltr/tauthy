@@ -96,7 +96,11 @@
   },
   "codes": {
     "empty": "<add>Add an entry</add>, <import>import a backup</import>, or <sync>connect sync</sync>",
-    "invalid": "Invalid secret"
+    "invalid": "Invalid secret",
+    "filterByGroup": "Filter by group",
+    "allAccounts": "All accounts",
+    "ungrouped": "Ungrouped",
+    "noResults": "No matching accounts"
   },
   "contextMenu": {
     "copyCode": "Copy Code",

@@ -96,7 +96,11 @@
   },
   "codes": {
     "empty": "<add>Konto hinzufügen</add>, <import>Backup importieren</import> oder <sync>Synchronisierung einrichten</sync>",
-    "invalid": "Schlüssel ungültig"
+    "invalid": "Schlüssel ungültig",
+    "filterByGroup": "Nach Gruppe filtern",
+    "allAccounts": "Alle Konten",
+    "ungrouped": "Ohne Gruppe",
+    "noResults": "Keine passenden Konten"
   },
   "contextMenu": {
     "copyCode": "Code kopieren",
