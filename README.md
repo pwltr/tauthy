@@ -101,17 +101,25 @@ export a backup and remove the older copy in Windows Settings.
 
 #### If Tauthy can’t open your accounts
 
-- **Restore an account export.** Create a fresh vault in v0.7.0 and import your backup. Keep the
-  original vault files until you’ve checked your accounts. Set up sync again if you use it.
 - **Keep your existing vault.** Tauthy 0.5.0 introduced the new storage format. If your vault is
   from v0.4.2 or earlier or the storage upgrade is still pending, back up your vault files and
   unlock in [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0). Select **Try again**
   if offered. Check that the upgrade finished and your accounts are available before installing v0.7.0.
+- **Restore an account export.** Quit Tauthy and rename the entire `tauthy`
+  [data folder](#tauthy-data-folder) to an unused name such as `tauthy-before-0.7`. Open v0.7.0 to
+  create a fresh vault and import your account export. Keep the renamed folder until you’ve checked
+  your accounts. Set up sync again if you use it.
 - **Recover a copy of an old vault file.** Keep the originals. Restore a known-good copy as
   `vault.stronghold` in a clean v0.6.0 data directory, then unlock and complete the storage upgrade.
 - **Unsupported Windows volume.** Use supported local NTFS storage to complete the upgrade. If
   v0.6.0 can open your existing vault, you can also export an account backup there and restore it
   in a fresh vault on a supported drive.
+
+#### Tauthy data folder
+
+- **Windows** `%APPDATA%\tauthy`
+- **macOS** `~/Library/Application Support/tauthy`
+- **Linux** `$XDG_DATA_HOME/tauthy` if set, otherwise `~/.local/share/tauthy`
 
 ## Credits
 
