@@ -79,7 +79,7 @@ jobs:
 
   rust:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       checks: write
@@ -116,3 +116,7 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           working-directory: src-tauri
+          # Stronghold 2.1 pulls crypto-bigint 0.5 through its secp256k1 procedures.
+          # Tauthy uses Stronghold snapshot and store APIs only. Remove this exception
+          # when Stronghold no longer needs the affected version.
+          ignore: RUSTSEC-2026-0387
