@@ -100,7 +100,9 @@
     "filterByGroup": "Nach Gruppe filtern",
     "allAccounts": "Alle Konten",
     "ungrouped": "Ohne Gruppe",
-    "noResults": "Keine passenden Konten"
+    "noResults": "Keine passenden Konten",
+    "revealCode": "Code für {{name}} anzeigen",
+    "concealCode": "Code für {{name}} ausblenden"
   },
   "contextMenu": {
     "copyCode": "Code kopieren",
@@ -185,6 +187,8 @@
     },
     "compact": "Kompakt",
     "grouping": "Ziffern paarweise gruppieren",
+    "hideCodes": "Codes ausblenden",
+    "hideCodesDescription": "Zeige Codes einzeln an. Ausgeblendete Codes lassen sich weiterhin kopieren.",
     "editGroups": "Gruppen bearbeiten",
     "usage": "Benutzung",
     "minimize": "Nach dem Kopieren minimieren",

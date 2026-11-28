@@ -13,6 +13,7 @@ import QrCodeIcon from '@mui/icons-material/QrCode'
 import CopyIcon from '@mui/icons-material/ContentCopy'
 import EditIcon from '@mui/icons-material/Edit'
 
+import CodeVisibilityButton from '~/components/CodeVisibilityButton'
 import { ListEntry } from './Codes'
 import { formatCode } from '~/utils/formatCode'
 import { AppSettingsContext, ListOptionsContext } from '~/context'
@@ -47,13 +48,18 @@ const ListItem = styled(MuiListItem)`
   cursor: pointer;
 
   .MuiListItemSecondaryAction-root {
+    display: flex;
+    align-items: center;
+  }
+
+  .account-actions {
     display: none;
   }
 
   &:hover,
   &:focus-within {
-    .MuiListItemSecondaryAction-root {
-      display: block;
+    .account-actions {
+      display: flex;
     }
   }
 `
@@ -95,6 +101,7 @@ export type EntryListItemProps = {
   onContextMenu: (event: MouseEvent<HTMLLIElement>, uuid: string) => void
   setRowRef: (element: HTMLDivElement | null) => void
   moveFocus: (direction: -1 | 1) => void
+  codeVisibility?: { revealed: boolean; toggle: () => void }
 }
 
 const EntryListItem = ({
@@ -105,11 +112,14 @@ const EntryListItem = ({
   onContextMenu,
   setRowRef,
   moveFocus,
+  codeVisibility,
 }: EntryListItemProps) => {
   const navigate = useNavigate()
   const { minimizeOnCopy } = useContext(AppSettingsContext)
   const { groupByTwos } = useContext(ListOptionsContext)
   const group = item.group?.trim()
+  const code = item.token ?? ''
+  const concealed = codeVisibility !== undefined && !codeVisibility.revealed
 
   const onCopy = async (token: string) => {
     await copyToClipboard(token)
@@ -173,32 +183,41 @@ const EntryListItem = ({
           onContextMenu={(event) => onContextMenu(event, item.uuid)}
           secondaryAction={
             <>
-              {item.token && (
-                <>
-                  <IconButton aria-label="copy to clipboard">
-                    <CopyIcon color="primary" />
-                  </IconButton>
-                  <IconButton
-                    aria-label="show QR code"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setQrEntry(item)
-                    }}
-                  >
-                    <QrCodeIcon color="primary" />
-                  </IconButton>
-                </>
+              <span className="account-actions">
+                {item.token && (
+                  <>
+                    <IconButton aria-label="copy to clipboard">
+                      <CopyIcon color="primary" />
+                    </IconButton>
+                    <IconButton
+                      aria-label="show QR code"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setQrEntry(item)
+                      }}
+                    >
+                      <QrCodeIcon color="primary" />
+                    </IconButton>
+                  </>
+                )}
+                <IconButton
+                  edge={codeVisibility ? false : 'end'}
+                  aria-label="edit"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    navigate(`edit/${item.uuid}`)
+                  }}
+                >
+                  <EditIcon color="primary" />
+                </IconButton>
+              </span>
+              {codeVisibility && (
+                <CodeVisibilityButton
+                  name={item.name}
+                  revealed={codeVisibility.revealed}
+                  onToggle={codeVisibility.toggle}
+                />
               )}
-              <IconButton
-                edge="end"
-                aria-label="edit"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  navigate(`edit/${item.uuid}`)
-                }}
-              >
-                <EditIcon color="primary" />
-              </IconButton>
             </>
           }
           onClick={() => {
@@ -236,7 +255,11 @@ const EntryListItem = ({
                   {group && <Group>{group}</Group>}
                 </>
               }
-              secondary={<Token>{formatCode(item.token ?? '', groupByTwos)}</Token>}
+              secondary={
+                <Token aria-hidden={concealed || undefined}>
+                  {formatCode(concealed ? '•'.repeat(code.length) : code, groupByTwos)}
+                </Token>
+              }
             />
           </ListItemButton>
         </ListItem>

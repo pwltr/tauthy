@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ThemeProvider, createTheme, styled } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
@@ -7,7 +7,9 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
 import GlobalStyle from '~/styles/global'
 import { getDesignTokens, resolvePaletteMode, type ThemePreference } from '~/styles/theme'
 import { useLocalStorage, useMediaQuery } from '~/hooks'
+import { useCodePrivacy } from '~/hooks/useCodePrivacy'
 import { useQuickPicker } from '~/hooks/useQuickPicker'
+import CodeVisibilityButton from '~/components/CodeVisibilityButton'
 import { formatCode } from '~/utils/formatCode'
 import type { QuickPickerEntry as Entry } from '~/types/quickPicker'
 import logo from '../../assets/app-icons/icon-round-bordered.png'
@@ -219,6 +221,14 @@ const QuickPicker = () => {
     openMain,
     groupByTwos,
   } = useQuickPicker()
+  const { hideCodes, conceal, isRevealed, toggleReveal } = useCodePrivacy()
+  const selected = entries[selection]
+  const selectedCode = selected?.code
+  const hasOpenVault = snapshot?.locked === false
+
+  useEffect(() => {
+    if (!hasOpenVault) conceal()
+  }, [conceal, hasOpenVault])
 
   useLayoutEffect(() => {
     document.documentElement.style.colorScheme = mode === 'light' ? 'light' : 'dark'
@@ -280,6 +290,13 @@ const QuickPicker = () => {
             aria-controls="picker-results"
             aria-activedescendant={entries.length ? `picker-option-${selection}` : undefined}
           />
+          {hideCodes && selectedCode && (
+            <CodeVisibilityButton
+              name={selected.name}
+              revealed={isRevealed(selected.uuid, selectedCode)}
+              onToggle={() => toggleReveal(selected.uuid, selectedCode)}
+            />
+          )}
         </Search>
         <Results id="picker-results" role="listbox" aria-label={t('quickPicker.accounts')}>
           {snapshot?.locked ? (
@@ -298,24 +315,32 @@ const QuickPicker = () => {
           ) : entries.length === 0 ? (
             <Empty>{t(query ? 'quickPicker.noResults' : 'quickPicker.empty')}</Empty>
           ) : (
-            entries.map((entry, index) => (
-              <Row
-                key={entry.uuid}
-                id={`picker-option-${index}`}
-                role="option"
-                aria-selected={selection === index}
-                aria-disabled={!entry.code}
-                onMouseMove={() => select(index)}
-                onClick={() => void copy(entry)}
-              >
-                <AccountAvatar entry={entry} />
-                <AccountLabel>
-                  <strong>{entry.issuer?.trim() || entry.name}</strong>
-                  <small>{entry.issuer?.trim() ? entry.name : entry.group}</small>
-                </AccountLabel>
-                <Code>{entry.code ? formatCode(entry.code, groupByTwos) : '—'}</Code>
-              </Row>
-            ))
+            entries.map((entry, index) => {
+              const code = entry.code ?? ''
+              const concealed = hideCodes && Boolean(code) && !isRevealed(entry.uuid, code)
+              return (
+                <Row
+                  key={entry.uuid}
+                  id={`picker-option-${index}`}
+                  role="option"
+                  aria-selected={selection === index}
+                  aria-disabled={!entry.code}
+                  onMouseMove={() => select(index)}
+                  onClick={() => void copy(entry)}
+                >
+                  <AccountAvatar entry={entry} />
+                  <AccountLabel>
+                    <strong>{entry.issuer?.trim() || entry.name}</strong>
+                    <small>{entry.issuer?.trim() ? entry.name : entry.group}</small>
+                  </AccountLabel>
+                  <Code aria-hidden={concealed || undefined}>
+                    {code
+                      ? formatCode(concealed ? '•'.repeat(code.length) : code, groupByTwos)
+                      : '—'}
+                  </Code>
+                </Row>
+              )
+            })
           )}
         </Results>
         <Footer>

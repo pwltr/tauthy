@@ -20,6 +20,7 @@ import ListSection from '~/components/ListSection'
 import ListSubheader from '~/components/ListSubheader'
 import ListItem from '~/components/ListItem'
 import SettingsPage from '~/components/SettingsPage'
+import { useLocalStorage } from '~/hooks/useLocalStorage'
 
 const languages: Record<string, string> = {
   en: 'English',
@@ -35,6 +36,7 @@ const Appearance = () => {
   const { theme } = useContext(ThemeContext)
   const { minimizeOnCopy, showTrayIcon, setAppSettings } = useContext(AppSettingsContext)
   const { dense, groupByTwos, setListOptions } = useContext(ListOptionsContext)
+  const [hideCodes, setHideCodes] = useLocalStorage('hideCodes', false)
   const { sortOption } = useContext(SortContext)
   const quickPicker = useContext(QuickPickerContext)
   const [openThemeModal, setOpenThemeModal] = useState(false)
@@ -95,11 +97,20 @@ const Appearance = () => {
               </ListItemButton>
             </ListItem>
 
-            {/* <ListItem disablePadding onClick={() => setListOptions({ dense: !dense, groupByTwos })}>
-          <ListItemButton>
-          <ListItemText primary="Edit groups" />
-          </ListItemButton>
-        </ListItem> */}
+            <ListItem
+              secondaryAction={
+                <Switch
+                  checked={hideCodes}
+                  onChange={(event) => setHideCodes(event.target.checked)}
+                  slotProps={{ input: { id: 'hide-codes' } }}
+                />
+              }
+            >
+              <ListItemText
+                primary={<label htmlFor="hide-codes">{t('appearance.hideCodes')}</label>}
+                secondary={t('appearance.hideCodesDescription')}
+              />
+            </ListItem>
           </ListSection>
 
           <ListSection>

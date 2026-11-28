@@ -14,6 +14,7 @@ import Typography from '@mui/material/Typography'
 
 import { copyToClipboard, recordEntryUsage, reorderList, sortEntries } from '~/utils'
 import { searchEntries } from '~/utils/search'
+import { useCodePrivacy } from '~/hooks/useCodePrivacy'
 import { AppSettingsContext, ListOptionsContext, SearchContext, SortContext } from '~/context'
 import QRCodeModal from '~/components/modals/QRCode'
 import EntryListItem from './EntryListItem'
@@ -39,6 +40,7 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
   const { dense } = useContext(ListOptionsContext)
   const [qrEntry, setQrEntry] = useState<ListEntry | null>(null)
   const [selectedGroup, setSelectedGroup] = useState('')
+  const { hideCodes, isRevealed, toggleReveal } = useCodePrivacy()
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const selectedEntryId = useRef<string | null>(null)
   const entriesRef = useRef(entries)
@@ -287,25 +289,36 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
               <Droppable droppableId="droppable-list">
                 {(provided) => (
                   <MuiList ref={provided.innerRef} dense={dense} {...provided.droppableProps}>
-                    {filteredEntries.map((entry, index) => (
-                      <EntryListItem
-                        key={entry.uuid}
-                        item={entry}
-                        index={index}
-                        isDragDisabled={
-                          sortOption !== 'custom' || Boolean(searchTerm || groupFilter)
-                        }
-                        setQrEntry={setQrEntry}
-                        onContextMenu={openContextMenu}
-                        setRowRef={(element) => {
-                          rowRefs.current[entry.uuid] = element
-                        }}
-                        moveFocus={(direction) => {
-                          const next = filteredEntries[index + direction]
-                          if (next) rowRefs.current[next.uuid]?.focus()
-                        }}
-                      />
-                    ))}
+                    {filteredEntries.map((entry, index) => {
+                      const code = entry.token
+                      return (
+                        <EntryListItem
+                          key={entry.uuid}
+                          item={entry}
+                          index={index}
+                          isDragDisabled={
+                            sortOption !== 'custom' || Boolean(searchTerm || groupFilter)
+                          }
+                          setQrEntry={setQrEntry}
+                          onContextMenu={openContextMenu}
+                          setRowRef={(element) => {
+                            rowRefs.current[entry.uuid] = element
+                          }}
+                          moveFocus={(direction) => {
+                            const next = filteredEntries[index + direction]
+                            if (next) rowRefs.current[next.uuid]?.focus()
+                          }}
+                          codeVisibility={
+                            hideCodes && code
+                              ? {
+                                  revealed: isRevealed(entry.uuid, code),
+                                  toggle: () => toggleReveal(entry.uuid, code),
+                                }
+                              : undefined
+                          }
+                        />
+                      )
+                    })}
                     {provided.placeholder as string}
                   </MuiList>
                 )}

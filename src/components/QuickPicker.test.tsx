@@ -70,6 +70,25 @@ describe('quick picker', () => {
     expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'github' })
   })
 
+  it('follows the main window’s privacy setting and conceals codes on reopening', async () => {
+    await open()
+    expect(screen.getByText('123 456')).toBeVisible()
+    localStorage.setItem('hideCodes', 'true')
+    fireEvent(window, new StorageEvent('storage', { key: 'hideCodes' }))
+    expect(screen.queryByText('123 456')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal code for alice@example.com' }))
+    expect(screen.getByText('123 456')).toBeVisible()
+    expect(screen.queryByText('654 321')).not.toBeInTheDocument()
+    expect(bridge.invoke).not.toHaveBeenCalledWith('quick_picker_copy', expect.anything())
+
+    await event('tauthy://picker-close')
+    await event('tauthy://picker-open')
+    expect(screen.queryByText('123 456')).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
+    expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'github' })
+  })
+
   it('shows saved account icons and initials for accounts without an icon', async () => {
     await open()
     const [github, proton] = screen.getAllByRole('option')

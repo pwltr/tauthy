@@ -100,7 +100,9 @@
     "filterByGroup": "Filtrer par groupe",
     "allAccounts": "Tous les comptes",
     "ungrouped": "Sans groupe",
-    "noResults": "Aucun compte correspondant"
+    "noResults": "Aucun compte correspondant",
+    "revealCode": "Afficher le code pour {{name}}",
+    "concealCode": "Masquer le code pour {{name}}"
   },
   "contextMenu": {
     "copyCode": "Copier le code",
@@ -185,6 +187,8 @@
     },
     "compact": "Compact",
     "grouping": "Grouper les chiffres par paires",
+    "hideCodes": "Masquer les codes",
+    "hideCodesDescription": "Affichez les codes un par un. Vous pouvez toujours copier les codes masqués.",
     "editGroups": "Modifier les groupes",
     "usage": "Utilisation",
     "minimize": "Réduire à la copie",
