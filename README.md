@@ -16,6 +16,10 @@ A private desktop authenticator that keeps your codes within reach.
 
 </div>
 
+> **Before updating to Tauthy 0.7.0**, export a backup of your accounts from your current app.
+> If the update won’t install or Tauthy can’t open your accounts afterward, follow the
+> [upgrade guide](#upgrading-to-070).
+
 ## Screenshots
 
 <div align="center">
@@ -85,17 +89,26 @@ chmod +x Tauthy_*_amd64.AppImage
 If the AppImage reports a FUSE error, install your distribution's FUSE 2 compatibility package
 (usually `libfuse2` or `fuse2`) and try again.
 
-### Upgrading a Stronghold vault to 0.7.0
+<a name="upgrading-a-stronghold-vault-to-070"></a>
 
-Back up your vault files and use [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0)
-for the storage upgrade.
+### Upgrading to 0.7.0
 
-- **Existing vault or unfinished upgrade.** Unlock in v0.6.0 and select **Try again** if Tauthy
-  offers to retry the storage upgrade. Verify that the upgrade has finished and your accounts are
-  available before installing v0.7.0.
-- **Only backup or recovery files remain.** Keep the originals. Restore an account export in a
-  fresh vault, or recover a copy of a known-good Stronghold snapshot as `vault.stronghold` in a
-  clean v0.6.0 data directory. Unlock and complete the storage upgrade there.
+#### If the update won’t install
+
+On Windows and Linux, Tauthy 0.2.8 and earlier need a manual download. Use the `.msi` installer
+on Windows. If Windows lists the original 0.2.7 `.exe` installation alongside the newer copy,
+export a backup and remove the older copy in Windows Settings.
+
+#### If Tauthy can’t open your accounts
+
+- **Restore an account export.** Create a fresh vault in v0.7.0 and import your backup. Keep the
+  original vault files until you’ve checked your accounts. Set up sync again if you use it.
+- **Keep your existing vault.** Tauthy 0.5.0 introduced the new storage format. If your vault is
+  from v0.4.2 or earlier or the storage upgrade is still pending, back up your vault files and
+  unlock in [Tauthy 0.6.0](https://github.com/pwltr/tauthy/releases/tag/v0.6.0). Select **Try again**
+  if offered. Check that the upgrade finished and your accounts are available before installing v0.7.0.
+- **Recover a copy of an old vault file.** Keep the originals. Restore a known-good copy as
+  `vault.stronghold` in a clean v0.6.0 data directory, then unlock and complete the storage upgrade.
 - **Unsupported Windows volume.** Use supported local NTFS storage to complete the upgrade. If
   v0.6.0 can open your existing vault, you can also export an account backup there and restore it
   in a fresh vault on a supported drive.
