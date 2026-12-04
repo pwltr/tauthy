@@ -154,6 +154,7 @@ fn main() {
     vault_commands::vault_change_password,
     vault_commands::vault_get,
     vault_commands::vault_save,
+    vault_access::vault_save_if_current,
     vault_commands::vault_unload,
     vault_commands::vault_status,
     sync::pubky_sync_start,
@@ -212,7 +213,10 @@ fn main() {
         };
         let directory = app.path().data_dir()?.join(name);
         std::fs::create_dir_all(&directory)?;
-        app.manage(vault_commands::FileVaultState::new(directory));
+        app.manage(vault_commands::FileVaultState::new(
+          directory,
+          app.handle().clone(),
+        ));
       }
       // Production builds keep account codes out of screenshots and screen sharing.
       // Development and isolated test builds remain capturable for visual QA.
