@@ -44,7 +44,7 @@
     "react-hot-toast": "^2.6.1",
     "react-i18next": "^13.5.0",
     "react-idle-timer": "^5.7.3",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.5",
     "react-window": "^2.3.1",
     "styled-components": "^6.5.3",
     "uuid": "^11.1.1"
