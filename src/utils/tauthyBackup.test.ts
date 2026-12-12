@@ -87,6 +87,13 @@ describe('Tauthy backup format', () => {
     expect(parseTauthyBackup(entries)).toEqual(entries)
   })
 
+  it('imports legacy custom TOTP settings without forwarding extra metadata', () => {
+    const totp = { algorithm: 'SHA256', digits: 8, period: 60 } as const
+    const legacy = [{ ...entries[0], totp: { ...totp, label: 'extra metadata' } }, entries[1]]
+
+    expect(parseTauthyBackup(legacy)).toEqual([{ ...entries[0], totp }, entries[1]])
+  })
+
   it('repairs duplicate IDs in legacy backups instead of making them unrestorable', () => {
     const legacy = [entries[0], { ...entries[1], uuid: entries[0].uuid }]
     const imported = parseTauthyBackup(legacy)

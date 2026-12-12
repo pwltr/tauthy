@@ -217,6 +217,39 @@ describe('import review', () => {
     expect(mocks.commitPreparedImport).not.toHaveBeenCalled()
   })
 
+  it('accepts a new Google transfer after a complete export has no supported accounts', async () => {
+    renderImport('/import/google')
+    const input = document.querySelector('input[type="file"][multiple]') as HTMLInputElement
+    const unsupported = new File(['counter'], 'counter.png', { type: 'image/png' })
+    const supported = new File(['totp'], 'totp.png', { type: 'image/png' })
+    mocks.prepareGoogleImport.mockRejectedValueOnce(Error('importUnsupportedOtp'))
+    mocks.scanGoogleQrImage
+      .mockResolvedValueOnce({
+        batchId: 123,
+        batchSize: 1,
+        batchIndex: 0,
+        data: 'counter',
+        accounts: [{ position: 1, reason: 'unsupportedOtp' }],
+      })
+      .mockResolvedValueOnce({
+        batchId: 456,
+        batchSize: 1,
+        batchIndex: 0,
+        data: 'totp',
+        accounts: [{ position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } }],
+      })
+
+    fireEvent.change(input, { target: { files: [unsupported] } })
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith('toasts.importUnsupportedOtp'),
+    )
+    fireEvent.change(input, { target: { files: [supported] } })
+    expect(await screen.findByText('alice')).toBeInTheDocument()
+    expect(mocks.prepareGoogleImport).toHaveBeenLastCalledWith([
+      { position: 1, entry: { name: 'alice', secret: 'JBSWY3DP' } },
+    ])
+  })
+
   it('keeps an incomplete transfer intact after a different export is selected', async () => {
     renderImport()
     fireEvent.click(screen.getByText('import.import'))

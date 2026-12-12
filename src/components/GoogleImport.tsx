@@ -59,13 +59,15 @@ const GoogleImport = () => {
           if (!active.current) return
           const next = addGoogleTransferPart(transfer.current, part)
           transfer.current = next
-          setProgress({ added: next.parts.size, total: next.batchSize })
           const accounts = completeGoogleTransfer(next)
           if (accounts) {
+            transfer.current = undefined
+            setProgress(undefined)
             const preview = await prepareGoogleImport(accounts)
             if (active.current) onReview(preview)
             return
           }
+          setProgress({ added: next.parts.size, total: next.batchSize })
         }
       } catch (error) {
         recordDiagnostic('import.error', error)
