@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 
 import { VaultEntry } from '~/types'
 import { SYNC_COMPLETE_EVENT, syncInBackground } from '~/utils/sync'
@@ -13,16 +14,30 @@ export interface VaultStatus {
 }
 
 export const VAULT_PROTECTION_EVENT = 'tauthy:vault-protection'
+export const VAULT_LOCK_EVENT = 'tauthy:vault-lock'
 
 export class Vault {
   private ready: Promise<void>
-  private cachedRecord?: string
+  private sessionListener?: Promise<UnlistenFn>
+  private cachedRecord?: Promise<string>
+  private accountSession = 0
   private passwordProtected = false
 
   constructor() {
-    this.ready = invoke<void>('vault_initialize')
+    this.ready = this.initialize()
     // Attach a handler immediately; Main will still receive the original error.
     void this.ready.catch(() => undefined)
+  }
+
+  private async initialize() {
+    this.sessionListener ??= listen<void>('tauthy://vault-session-revoked', () => {
+      this.endAccountSession()
+    }).catch((error) => {
+      this.sessionListener = undefined
+      throw error
+    })
+    await this.sessionListener
+    await invoke<void>('vault_initialize')
   }
 
   hasPassword() {
@@ -35,7 +50,7 @@ export class Vault {
   }
 
   async prepare(retry = false) {
-    if (retry) this.ready = invoke<void>('vault_initialize')
+    if (retry) this.ready = this.initialize()
     await this.ready
     const status = await this.getStatus()
     if (status.protectionHint != null) this.setProtection(status.protectionHint === 'password')
@@ -55,11 +70,15 @@ export class Vault {
   }
 
   async checkVault() {
-    if (this.cachedRecord !== undefined) return this.cachedRecord
-
-    await this.ready
-    this.cachedRecord = await invoke<string>('vault_get')
-    return this.cachedRecord
+    if (this.cachedRecord) return this.cachedRecord
+    const read = this.ready.then(() => invoke<string>('vault_get'))
+    this.cachedRecord = read
+    try {
+      return await read
+    } catch (error) {
+      if (this.cachedRecord === read) this.invalidateCache()
+      throw error
+    }
   }
 
   async getVault() {
@@ -72,19 +91,58 @@ export class Vault {
     this.cachedRecord = undefined
   }
 
+  private endAccountSession() {
+    this.accountSession += 1
+    this.invalidateCache()
+    window.dispatchEvent(new Event(VAULT_LOCK_EVENT))
+  }
+
+  private accountsChanged() {
+    this.invalidateCache()
+    window.dispatchEvent(new Event(VAULT_DATA_EVENT))
+    // A failed sync must not turn a committed local edit into a failure.
+    void syncInBackground()
+  }
+
+  async updateEntries<T>(
+    update: (current: VaultEntry[]) => { entries: VaultEntry[]; result: T },
+  ): Promise<T> {
+    const session = this.accountSession
+    await this.ready
+    try {
+      // Sync and other edits may commit between our read and write. Reapply
+      // only the requested change when the backend rejects a stale snapshot.
+      for (let attempt = 0; attempt < 3 && session === this.accountSession; attempt += 1) {
+        const expected = await invoke<string>('vault_get')
+        if (session !== this.accountSession) break
+        const current: VaultEntry[] = JSON.parse(expected)
+        const { entries, result } = update(current)
+        if (entries === current) return result
+        const saved = await invoke<boolean>('vault_save_if_current', {
+          expected,
+          record: JSON.stringify(entries),
+        })
+        if (saved) {
+          if (session === this.accountSession) this.accountsChanged()
+          return result
+        }
+      }
+      throw Error('Vault changed before the account update could be saved')
+    } catch (error) {
+      this.invalidateCache()
+      throw error
+    }
+  }
+
   async save(record: string) {
     await this.ready
     try {
       await invoke('vault_save', { record })
     } catch (error) {
-      this.cachedRecord = undefined
+      this.invalidateCache()
       throw error
     }
-    this.cachedRecord = record
-    window.dispatchEvent(new Event(VAULT_DATA_EVENT))
-    // Sync is deliberately best-effort. A missing cloud folder or network
-    // failure must never turn a successful local vault edit into a failure.
-    void syncInBackground()
+    this.accountsChanged()
   }
 
   async reset() {
@@ -92,10 +150,11 @@ export class Vault {
   }
 
   async destroy() {
+    this.endAccountSession()
     await this.ready
     await invoke('vault_delete', { confirmed: true })
     resetBackupStatus()
-    this.cachedRecord = undefined
+    this.invalidateCache()
     this.setProtection(false)
   }
 
@@ -113,15 +172,16 @@ export class Vault {
   }
 
   async lock() {
+    this.endAccountSession()
     console.info('locking vault...')
     await invoke('vault_unload')
-    this.cachedRecord = undefined
+    this.invalidateCache()
     console.info('vault locked.')
   }
 
   async unlock(password: string, targetPassword?: string) {
     await this.ready
-    this.cachedRecord = undefined
+    this.invalidateCache()
     await invoke(
       'vault_load',
       targetPassword === undefined ? { password } : { password, targetPassword },
@@ -132,7 +192,7 @@ export class Vault {
 
   async changePassword(password: string, currentPassword?: string) {
     await this.ready
-    this.cachedRecord = undefined
+    this.invalidateCache()
     await invoke('vault_change_password', {
       password: password || null,
       currentPassword: currentPassword ?? null,
@@ -149,7 +209,7 @@ export class Vault {
     recovery: boolean
   }) {
     await this.ready
-    this.cachedRecord = undefined
+    this.endAccountSession()
     await invoke('vault_import_foreign', {
       ...options,
       currentPassword: options.currentPassword || null,
@@ -157,6 +217,7 @@ export class Vault {
       confirmed: true,
       disconnectSync: true,
     })
+    this.invalidateCache()
     resetBackupStatus()
     window.dispatchEvent(new Event(VAULT_DATA_EVENT))
     const status = await this.getStatus()

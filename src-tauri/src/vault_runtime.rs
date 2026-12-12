@@ -66,6 +66,7 @@ struct State {
 pub(crate) struct Runtime {
   directory: PathBuf,
   state: Mutex<State>,
+  on_session_revoked: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// A batch is committed as one encrypted payload, so accounts and sync config
@@ -148,7 +149,31 @@ impl Runtime {
     Self {
       directory,
       state: Mutex::new(State::default()),
+      on_session_revoked: None,
     }
+  }
+
+  pub(crate) fn with_revocation_handler(
+    mut self,
+    handler: impl Fn() + Send + Sync + 'static,
+  ) -> Self {
+    self.on_session_revoked = Some(Box::new(handler));
+    self
+  }
+
+  fn mutate_session<T, E: From<Error>>(
+    &self,
+    operation: impl FnOnce(&mut State) -> Result<T, E>,
+  ) -> Result<T, E> {
+    let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
+    let was_unlocked = state.session.is_some();
+    let result = operation(&mut state);
+    let revoked = was_unlocked && state.session.is_none();
+    drop(state);
+    if let Some(handler) = self.on_session_revoked.as_ref().filter(|_| revoked) {
+      handler();
+    }
+    result
   }
 
   pub(crate) fn status(&self) -> Result<Status, Error> {
@@ -273,8 +298,7 @@ impl Runtime {
     updates: Vec<Update>,
     checkpoint: &mut dyn FnMut(&'static str) -> Result<(), TxError>,
   ) -> Result<(), Error> {
-    let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
-    self.save_locked(&mut state, updates, checkpoint)
+    self.mutate_session(|state| self.save_locked(state, updates, checkpoint))
   }
 
   /// Sync holds this lock across reads, remote merge and its single local batch.
@@ -283,15 +307,17 @@ impl Runtime {
     &self,
     operation: impl FnOnce(&Records, &mut Vec<Update>) -> Result<T, String>,
   ) -> Result<T, BatchError> {
-    let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
-    let session = state.session.as_ref().ok_or(Error::Locked)?;
-    require_completed(&self.directory, &session.vault)?;
-    let mut updates = Vec::new();
-    let result = operation(&session.vault.records, &mut updates).map_err(BatchError::Operation)?;
-    if !updates.is_empty() {
-      self.save_locked(&mut state, updates, &mut no_failure)?;
-    }
-    Ok(result)
+    self.mutate_session(|state| {
+      let session = state.session.as_ref().ok_or(Error::Locked)?;
+      require_completed(&self.directory, &session.vault)?;
+      let mut updates = Vec::new();
+      let result =
+        operation(&session.vault.records, &mut updates).map_err(BatchError::Operation)?;
+      if !updates.is_empty() {
+        self.save_locked(state, updates, &mut no_failure)?;
+      }
+      Ok(result)
+    })
   }
 
   fn save_locked(
@@ -417,18 +443,19 @@ impl Runtime {
     confirmed: bool,
     credentials: &mut dyn Credentials,
   ) -> Result<(), Error> {
-    let mut state = self.state.lock().map_err(|_| Error::StateUnavailable)?;
-    if !confirmed {
-      return Err(TxError::ConfirmationRequired.into());
-    }
-    let session = state.session.take().ok_or(Error::Locked)?;
-    let source = self.authenticate_source(&session, current_password, credentials)?;
-    let target = source.rotate(new_password)?;
-    let mut hook = no_failure;
-    let mut coordinator = Coordinator::new(&self.directory, credentials, &mut hook);
-    coordinator.begin_rotation(&source, &target)?;
-    let vault = coordinator.resume_change(current_password, new_password)?;
-    self.install_session(&mut state, vault)
+    self.mutate_session(|state| {
+      if !confirmed {
+        return Err(TxError::ConfirmationRequired.into());
+      }
+      let session = state.session.take().ok_or(Error::Locked)?;
+      let source = self.authenticate_source(&session, current_password, credentials)?;
+      let target = source.rotate(new_password)?;
+      let mut hook = no_failure;
+      let mut coordinator = Coordinator::new(&self.directory, credentials, &mut hook);
+      coordinator.begin_rotation(&source, &target)?;
+      let vault = coordinator.resume_change(current_password, new_password)?;
+      self.install_session(state, vault)
+    })
   }
 
   /// Replaces the entire local vault, not an account merge. Foreign bytes must

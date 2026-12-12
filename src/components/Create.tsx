@@ -1,6 +1,7 @@
-import { useState, useEffect, useContext, startTransition } from 'react'
+import { useState, useEffect, useContext, useRef, startTransition } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import toast from 'react-hot-toast'
 import { styled } from '@mui/material/styles'
 import Box from '@mui/material/Box'
 import FormGroup from '@mui/material/FormGroup'
@@ -72,6 +73,8 @@ const Create = () => {
   const navigate = useNavigate()
   const { setAppBarTitle } = useContext(AppBarTitleContext)
   const [isValid, setIsValid] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
   const [openIconsModal, setOpenIconsModal] = useState(false)
   const [form, setForm] = useState<FormData>({
     name: '',
@@ -103,16 +106,19 @@ const Create = () => {
     })
   }
 
-  const onSubmit = async (
-    event: React.FormEvent<HTMLFormElement> | React.MouseEvent<HTMLElement>,
-  ) => {
+  const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-
+    if (inFlight.current || !isValid) return
+    inFlight.current = true
+    setBusy(true)
     try {
       await createCode(form)
       navigate(-1)
-    } catch (err) {
-      console.error(err)
+    } catch {
+      toast.error(t('edit.saveFailed'))
+    } finally {
+      inFlight.current = false
+      setBusy(false)
     }
   }
 
@@ -190,8 +196,7 @@ const Create = () => {
               color="primary"
               variant="contained"
               size="medium"
-              disabled={!isValid}
-              onClick={onSubmit}
+              disabled={!isValid || busy}
             >
               {t('create.add')}
             </Button>
