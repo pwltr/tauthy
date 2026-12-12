@@ -89,9 +89,48 @@ describe('quick picker', () => {
     expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'github' })
   })
 
+  it('reveals the clicked account even after hovering another row and refocuses Search', async () => {
+    localStorage.setItem('hideCodes', 'true')
+    await open()
+    const search = screen.getByRole('combobox')
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    expect(screen.getByRole('button', { name: 'Reveal code for alice' })).toHaveAttribute(
+      'tabindex',
+      '0',
+    )
+    fireEvent.mouseMove(screen.getByText('GitHub'))
+
+    const reveal = screen.getByRole('button', { name: 'Reveal code for alice' })
+    reveal.focus()
+    fireEvent.click(reveal)
+
+    expect(screen.getByText('654 321')).toBeVisible()
+    expect(screen.queryByText('123 456')).not.toBeInTheDocument()
+    expect(search).toHaveFocus()
+    expect(bridge.invoke).not.toHaveBeenCalledWith('quick_picker_copy', expect.anything())
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'proton' })
+  })
+
+  it('returns focus to Search when locking removes the focused Reveal button', async () => {
+    localStorage.setItem('hideCodes', 'true')
+    await open()
+    const reveal = screen.getByRole('button', { name: 'Reveal code for alice@example.com' })
+    reveal.focus()
+    expect(reveal).toHaveFocus()
+
+    bridge.invoke.mockResolvedValue({ locked: true, entries: [] })
+    await event('tauthy://picker-refresh')
+
+    const search = screen.getByRole('combobox')
+    expect(search).toHaveFocus()
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_dismiss')
+  })
+
   it('shows saved account icons and initials for accounts without an icon', async () => {
     await open()
-    const [github, proton] = screen.getAllByRole('option')
+    const [github, proton] = screen.getAllByRole('row')
     expect(within(github).getByAltText('')).toHaveAttribute(
       'src',
       `data:image/svg+xml;base64,${entries[0].icon}`,
@@ -102,7 +141,7 @@ describe('quick picker', () => {
 
   it('falls back to initials for broken icons and displays a replacement after refresh', async () => {
     await open()
-    const github = screen.getAllByRole('option')[0]
+    const github = screen.getAllByRole('row')[0]
     fireEvent.error(within(github).getByAltText(''))
     expect(within(github).queryByAltText('')).not.toBeInTheDocument()
     expect(within(github).getByText('G')).toBeInTheDocument()
@@ -123,7 +162,7 @@ describe('quick picker', () => {
     await open()
     const input = screen.getByRole('combobox')
     fireEvent.change(input, { target: { value: 'github work alice' } })
-    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(screen.getAllByRole('row')).toHaveLength(1)
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
       expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'github' }),
@@ -143,8 +182,8 @@ describe('quick picker', () => {
       await open()
       const input = screen.getByRole('combobox')
       fireEvent.change(input, { target: { value: query } })
-      expect(screen.getAllByRole('option')).toHaveLength(1)
-      expect(screen.getByRole('option')).toHaveTextContent('Steam')
+      expect(screen.getAllByRole('row')).toHaveLength(1)
+      expect(screen.getByRole('row')).toHaveTextContent('Steam')
       fireEvent.keyDown(input, { key: 'Enter' })
       expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'steam' })
     },
@@ -168,8 +207,8 @@ describe('quick picker', () => {
     await open()
     const input = screen.getByRole('combobox')
     fireEvent.change(input, { target: { value: 'staem' } })
-    expect(screen.getAllByRole('option')).toHaveLength(2)
-    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Staem')
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getAllByRole('row')[0]).toHaveTextContent('Staem')
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'literal' })
   })
@@ -253,11 +292,10 @@ describe('quick picker', () => {
 
   it('clears accounts immediately when the vault locks and sends Enter to the main window', async () => {
     await open()
-    expect(screen.getAllByRole('option')).toHaveLength(2)
+    expect(screen.getAllByRole('row')).toHaveLength(2)
     bridge.invoke.mockResolvedValue({ locked: true, entries: [] })
     await event('tauthy://picker-refresh')
-    expect(screen.queryByRole('option')).not.toBeInTheDocument()
-    expect(within(screen.getByRole('listbox')).queryByAltText('')).not.toBeInTheDocument()
+    expect(screen.queryByRole('grid')).not.toBeInTheDocument()
     expect(screen.getByText('Your vault is locked.')).toBeInTheDocument()
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
     expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_open_main')
@@ -276,11 +314,11 @@ describe('quick picker', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'old query' } })
     await event('tauthy://picker-close')
     await act(async () => resolve({ locked: false, entries }))
-    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(screen.queryByRole('row')).not.toBeInTheDocument()
     bridge.invoke.mockResolvedValue({ locked: false, entries })
     await event('tauthy://picker-open')
     expect(screen.getByRole('combobox')).toHaveValue('')
-    expect(screen.getAllByRole('option')).toHaveLength(2)
+    expect(screen.getAllByRole('row')).toHaveLength(2)
   })
 
   it('keeps the picker open when copying fails and blocks invalid codes', async () => {
@@ -299,6 +337,6 @@ describe('quick picker', () => {
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('Could not copy the code. Try again.'),
     )
-    expect(screen.getAllByRole('option')).toHaveLength(3)
+    expect(screen.getAllByRole('row')).toHaveLength(3)
   })
 })

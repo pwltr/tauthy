@@ -7,9 +7,15 @@ type CodeVisibilityButtonProps = {
   name: string
   revealed: boolean
   onToggle: () => void
+  tabIndex?: number
 }
 
-const CodeVisibilityButton = ({ name, revealed, onToggle }: CodeVisibilityButtonProps) => {
+const CodeVisibilityButton = ({
+  name,
+  revealed,
+  onToggle,
+  tabIndex,
+}: CodeVisibilityButtonProps) => {
   const { t } = useTranslation()
   const label = t(revealed ? 'codes.concealCode' : 'codes.revealCode', { name })
   return (
@@ -17,6 +23,7 @@ const CodeVisibilityButton = ({ name, revealed, onToggle }: CodeVisibilityButton
       aria-label={label}
       title={label}
       size="small"
+      tabIndex={tabIndex}
       onClick={(event) => {
         event.stopPropagation()
         onToggle()
