@@ -2,6 +2,10 @@
   "name": "tauthy",
   "version": "0.6.0",
   "private": true,
+  "resolutions": {
+    "node-gyp/tar": "8.1.2",
+    "node-gyp@npm:latest": "patch:node-gyp@npm%3A13.0.2#~/.yarn/patches/node-gyp-npm-13.0.2-e24de51cbd.patch"
+  },
   "scripts": {
     "start": "node scripts/tauri.mjs dev",
     "dev": "vite",
@@ -31,7 +35,7 @@
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-shell": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
-    "i18next": "^23.7.6",
+    "i18next": "^26.3.4",
     "i18next-browser-languagedetector": "^7.2.0",
     "jsqr": "1.4.0",
     "qrcode.react": "^4.2.0",
@@ -40,7 +44,7 @@
     "react-hot-toast": "^2.6.1",
     "react-i18next": "^13.5.0",
     "react-idle-timer": "^5.7.3",
-    "react-router-dom": "^7.18.4",
+    "react-router-dom": "^7.18.5",
     "react-window": "^2.3.1",
     "styled-components": "^6.5.3",
     "uuid": "^11.1.1"
@@ -72,8 +76,8 @@
     "lint-staged": "^15.5.2",
     "prettier": "^3.1.0",
     "typescript": "^5.3.2",
-    "vite": "^7.3.6",
-    "vitest": "^5.0.1"
+    "vite": "^7.3.7",
+    "vitest": "^5.0.3"
   },
   "packageManager": "yarn@4.0.2"
 }
