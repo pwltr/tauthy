@@ -55,19 +55,9 @@ fn current_time() -> Result<Duration, String> {
     .map_err(|_| "system time was before the Unix epoch.".to_string())
 }
 
-fn skew_seconds(period: u32) -> u64 {
-  u64::from((period.saturating_sub(1) / 2).min(2))
-}
-
-fn timestamp_with_skew(duration: Duration, period: u32) -> u64 {
-  duration.as_secs().saturating_add(skew_seconds(period))
-}
-
 fn next_expiration_ms(elapsed_ms: u128, period: u32) -> u64 {
   let period_ms = u128::from(period) * 1_000;
-  let skew_ms = u128::from(skew_seconds(period)) * 1_000;
-  let next_boundary = ((elapsed_ms + skew_ms) / period_ms + 1) * period_ms;
-  (next_boundary - skew_ms) as u64
+  ((elapsed_ms / period_ms + 1) * period_ms) as u64
 }
 
 #[tauri::command]
@@ -81,11 +71,7 @@ pub(crate) fn generate_totp_for(argument: &str, settings: TotpSettings) -> Resul
     return Err("`secret` was empty; it must be nonempty.".into());
   }
 
-  generate_totp_with_settings(
-    argument,
-    timestamp_with_skew(current_time()?, settings.period),
-    settings,
-  )
+  generate_totp_with_settings(argument, current_time()?.as_secs(), settings)
 }
 
 #[derive(Deserialize)]
@@ -125,9 +111,7 @@ fn generate_totps_at<'a>(
   let codes = arguments
     .into_iter()
     .map(|(secret, settings)| {
-      let code =
-        generate_totp_with_settings(secret, timestamp_with_skew(now, settings.period), settings)
-          .ok()?;
+      let code = generate_totp_with_settings(secret, now.as_secs(), settings).ok()?;
       let next = (
         next_expiration_ms(now.as_millis(), settings.period),
         settings.period * 1_000,
@@ -226,10 +210,10 @@ mod tests {
   }
 
   #[test]
-  fn expiration_matches_the_skewed_totp_boundary() {
-    assert_eq!(next_expiration_ms(0, 30), 28_000);
-    assert_eq!(next_expiration_ms(27_999, 30), 28_000);
-    assert_eq!(next_expiration_ms(28_000, 30), 58_000);
+  fn expiration_matches_the_totp_boundary() {
+    assert_eq!(next_expiration_ms(0, 30), 30_000);
+    assert_eq!(next_expiration_ms(29_999, 30), 30_000);
+    assert_eq!(next_expiration_ms(30_000, 30), 60_000);
   }
 
   #[test]
@@ -249,13 +233,20 @@ mod tests {
       ("JBSWY3DPEHPK3PXP", custom),
       ("bad!", fast),
     ];
-    let first = generate_totps_at(accounts, Duration::from_millis(17_999));
-    assert_eq!((first.expires_at_ms, first.period_ms), (18_000, 20_000));
-    assert_eq!(first.codes[1].as_ref().unwrap().len(), 8);
-    assert_eq!(first.codes[2], None);
-    let next = generate_totps_at(accounts, Duration::from_millis(18_000));
-    assert_eq!((next.expires_at_ms, next.period_ms), (28_000, 30_000));
-    assert_eq!(first.codes[0], next.codes[0]);
-    assert_ne!(first.codes[1], next.codes[1]);
+    let before = generate_totps_at(accounts, Duration::from_millis(19_999));
+    let at = generate_totps_at(accounts, Duration::from_millis(20_000));
+    assert_eq!((before.expires_at_ms, before.period_ms), (20_000, 20_000));
+    assert_eq!((at.expires_at_ms, at.period_ms), (30_000, 30_000));
+    assert_eq!(before.codes[2], None);
+    assert_eq!(before.codes[0], at.codes[0]);
+    assert_eq!(
+      before.codes[1],
+      generate_totp_with_settings(accounts[1].0, 19, custom).ok()
+    );
+    assert_eq!(
+      at.codes[1],
+      generate_totp_with_settings(accounts[1].0, 20, custom).ok()
+    );
+    assert_ne!(before.codes[1], at.codes[1]);
   }
 }
