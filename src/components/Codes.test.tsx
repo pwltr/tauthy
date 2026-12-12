@@ -36,8 +36,8 @@ vi.mock('~/components/EntryList', () => ({
   ),
 }))
 vi.mock('~/components/ProgressBar', () => ({
-  default: ({ durationMs }: { durationMs: number }) => (
-    <div data-testid="progress" data-duration={durationMs} />
+  default: ({ durationMs, periodMs }: { durationMs: number; periodMs: number }) => (
+    <div data-testid="progress" data-duration={durationMs} data-period={periodMs} />
   ),
 }))
 vi.mock('react-i18next', () => ({
@@ -69,11 +69,48 @@ describe('code expiration timing', () => {
       { uuid: 'account', name: 'Account', issuer: 'Issuer', secret: 'secret' },
     ])
     mocks.generateTOTPs
-      .mockResolvedValueOnce({ codes: ['111111'], expiresAtMs: 28_000 })
-      .mockResolvedValueOnce({ codes: ['222222'], expiresAtMs: 58_000 })
+      .mockResolvedValueOnce({ codes: ['111111'], expiresAtMs: 30_000, periodMs: 30_000 })
+      .mockResolvedValueOnce({ codes: ['222222'], expiresAtMs: 60_000, periodMs: 30_000 })
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('uses the period of the next account to expire in a mixed vault', async () => {
+    mocks.getVault.mockResolvedValue([
+      {
+        uuid: 'one',
+        name: 'Custom',
+        secret: 'secret',
+        totp: { algorithm: 'SHA512', digits: 8, period: 25 },
+      },
+      { uuid: 'two', name: 'Default', secret: 'secret' },
+    ])
+    mocks.generateTOTPs
+      .mockReset()
+      .mockResolvedValueOnce({
+        codes: ['12345678', '222222'],
+        expiresAtMs: 25_000,
+        periodMs: 25_000,
+      })
+      .mockResolvedValueOnce({
+        codes: ['87654321', '222222'],
+        expiresAtMs: 30_000,
+        periodMs: 30_000,
+      })
+    render(
+      <MemoryRouter>
+        <Codes />
+      </MemoryRouter>,
+    )
+    await flushPromises()
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-period', '25000')
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '5000')
+    await act(() => vi.advanceTimersByTimeAsync(4_999))
+    expect(screen.getByTestId('account-list')).toHaveTextContent('12345678')
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByTestId('account-list')).toHaveTextContent('87654321')
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-period', '30000')
+  })
 
   it('refreshes after a local Undo even without sync enabled', async () => {
     mocks.getVault.mockResolvedValue([])
@@ -108,7 +145,7 @@ describe('code expiration timing', () => {
     mocks.getVault.mockResolvedValue([])
     act(() => window.dispatchEvent(new Event(VAULT_DATA_EVENT)))
     await flushPromises()
-    await act(async () => finishCodes({ codes: ['111111'], expiresAtMs: 28_000 }))
+    await act(async () => finishCodes({ codes: ['111111'], expiresAtMs: 30_000 }))
     expect(screen.queryByTestId('account-list')).not.toBeInTheDocument()
   })
 
@@ -122,9 +159,9 @@ describe('code expiration timing', () => {
 
     expect(screen.getByTestId('account-list')).toHaveTextContent('111111')
     expect(screen.getByTestId('account-list')).toContainElement(screen.getByText('backup.reminder'))
-    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '8000')
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '10000')
 
-    await act(() => vi.advanceTimersByTimeAsync(7_999))
+    await act(() => vi.advanceTimersByTimeAsync(9_999))
     expect(mocks.generateTOTPs).toHaveBeenCalledOnce()
 
     await act(() => vi.advanceTimersByTimeAsync(1))
