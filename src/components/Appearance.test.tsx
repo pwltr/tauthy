@@ -42,4 +42,18 @@ describe('Appearance', () => {
     expect(languageRow).not.toBeNull()
     expect(within(languageRow!).getByText('English')).toBeInTheDocument()
   })
+
+  it('persists the hide codes preference', () => {
+    localStorage.removeItem('hideCodes')
+    const { unmount } = render(<Appearance />)
+    const setting = screen.getByRole('switch', { name: 'appearance.hideCodes' })
+    expect(setting).not.toBeChecked()
+    fireEvent.click(setting)
+    expect(setting).toBeChecked()
+    unmount()
+
+    render(<Appearance />)
+    expect(screen.getByRole('switch', { name: 'appearance.hideCodes' })).toBeChecked()
+    localStorage.removeItem('hideCodes')
+  })
 })

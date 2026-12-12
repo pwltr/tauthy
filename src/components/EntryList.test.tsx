@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,8 +50,9 @@ vi.mock('~/utils', () => ({
 import EntryList from '~/components/EntryList'
 import { AppSettingsContext, SearchContext } from '~/context'
 
-describe('single-result copy shortcut', () => {
+describe('account list', () => {
   beforeEach(() => {
+    localStorage.removeItem('hideCodes')
     Object.values(mocks).forEach((mock) => {
       if (vi.isMockFunction(mock)) mock.mockReset()
     })
@@ -62,6 +63,90 @@ describe('single-result copy shortcut', () => {
     })
     mocks.menuGet.mockImplementation(async () => ({ setEnabled: mocks.menuSetEnabled }))
     mocks.confirm.mockResolvedValue(false)
+  })
+
+  it('reveals only the requested code and still copies concealed codes', () => {
+    localStorage.setItem('hideCodes', 'true')
+    const view = (firstCode = '123456') => (
+      <MemoryRouter>
+        <EntryList
+          entries={[
+            { uuid: 'first', name: 'First', secret: 'secret', token: firstCode },
+            { uuid: 'second', name: 'Second', secret: 'secret', token: '654321' },
+          ]}
+        />
+      </MemoryRouter>
+    )
+    const { rerender } = render(view())
+    const [first, second] = screen.getAllByRole('listitem')
+    const reveal = (row: HTMLElement) =>
+      fireEvent.click(within(row).getByRole('button', { name: 'codes.revealCode' }))
+
+    expect(screen.queryByText('123 456')).not.toBeInTheDocument()
+    reveal(first)
+    expect(within(first).getByText('123 456')).toBeVisible()
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled()
+
+    reveal(second)
+    expect(screen.queryByText('123 456')).not.toBeInTheDocument()
+    expect(within(second).getByText('654 321')).toBeVisible()
+    fireEvent(window, new Event('blur'))
+    expect(screen.queryByText('654 321')).not.toBeInTheDocument()
+
+    reveal(first)
+    rerender(view('123457'))
+    expect(screen.queryByText('123 457')).not.toBeInTheDocument()
+    fireEvent.click(within(first).getByRole('button', { name: /First/ }))
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith('123457')
+
+    vi.useFakeTimers()
+    try {
+      reveal(first)
+      expect(screen.getByText('123 457')).toBeVisible()
+      act(() => vi.advanceTimersByTime(10_000))
+      expect(screen.queryByText('123 457')).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('combines group filtering with search and falls back to all accounts if a group disappears', () => {
+    const entries = [
+      { uuid: 'alice', name: 'Alice', group: 'Work', secret: 'secret', token: '123456' },
+      { uuid: 'bob', name: 'Bob', group: ' work ', secret: 'secret', token: '234567' },
+      { uuid: 'charlie', name: 'Charlie', group: 'Personal', secret: 'secret', token: '345678' },
+      { uuid: 'dana', name: 'Dana', secret: 'secret', token: '456789' },
+    ]
+    const view = (searchTerm: string, accounts = entries) => (
+      <MemoryRouter>
+        <SearchContext.Provider value={{ searchTerm, setSearch: vi.fn() }}>
+          <EntryList entries={accounts} />
+        </SearchContext.Provider>
+      </MemoryRouter>
+    )
+    const { container, rerender } = render(view(''))
+    const filter = screen.getByRole('combobox', { name: 'codes.filterByGroup' })
+    const accounts = () => [...container.querySelectorAll('[data-code-row]')]
+
+    expect(accounts()).toHaveLength(4)
+    fireEvent.change(filter, { target: { value: 'group:work' } })
+    expect(accounts()).toHaveLength(2)
+    expect(accounts()[0]).toHaveTextContent('Alice')
+    expect(accounts()[1]).toHaveTextContent('Bob')
+
+    rerender(view('alice'))
+    expect(accounts()).toHaveLength(1)
+    fireEvent.keyDown(window, { key: 'c', metaKey: true })
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith('123456')
+
+    rerender(view('charlie'))
+    expect(screen.getByRole('status')).toHaveTextContent('codes.noResults')
+
+    rerender(view('', entries.slice(2)))
+    expect(filter).toHaveValue('')
+    fireEvent.change(filter, { target: { value: 'group:' } })
+    expect(accounts()).toHaveLength(1)
+    expect(accounts()[0]).toHaveTextContent('Dana')
   })
 
   it.each(['staem', 'stae'])('finds Steam for %s and copies the matching account', (searchTerm) => {

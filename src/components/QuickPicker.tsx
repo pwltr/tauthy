@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ThemeProvider, createTheme, styled } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
@@ -7,7 +7,9 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
 import GlobalStyle from '~/styles/global'
 import { getDesignTokens, resolvePaletteMode, type ThemePreference } from '~/styles/theme'
 import { useLocalStorage, useMediaQuery } from '~/hooks'
+import { useCodePrivacy } from '~/hooks/useCodePrivacy'
 import { useQuickPicker } from '~/hooks/useQuickPicker'
+import CodeVisibilityButton from '~/components/CodeVisibilityButton'
 import { formatCode } from '~/utils/formatCode'
 import type { QuickPickerEntry as Entry } from '~/types/quickPicker'
 import logo from '../../assets/app-icons/icon-round-bordered.png'
@@ -49,13 +51,19 @@ const Results = styled('div')({ flex: 1, overflowY: 'auto', padding: 8, minHeigh
 const Row = styled('div')(({ theme }) => ({
   display: 'flex',
   alignItems: 'center',
-  gap: 12,
   minHeight: 58,
   padding: '8px 12px',
   borderRadius: 8,
   cursor: 'pointer',
   '&[aria-selected="true"]': { background: theme.palette.action.selected },
   '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'default' },
+  '& > [role="gridcell"]': {
+    display: 'flex',
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    gap: 12,
+  },
 }))
 
 const Avatar = styled('span')(({ theme }) => ({
@@ -219,6 +227,19 @@ const QuickPicker = () => {
     openMain,
     groupByTwos,
   } = useQuickPicker()
+  const { hideCodes, conceal, isRevealed, toggleReveal } = useCodePrivacy()
+  const focusedControl = useRef<Element | null>(null)
+  const hasOpenVault = snapshot?.locked === false
+
+  useEffect(() => {
+    if (!hasOpenVault) conceal()
+  }, [conceal, hasOpenVault])
+
+  useLayoutEffect(() => {
+    if (focusedControl.current?.isConnected === false && document.activeElement === document.body) {
+      input.current?.focus()
+    }
+  })
 
   useLayoutEffect(() => {
     document.documentElement.style.colorScheme = mode === 'light' ? 'light' : 'dark'
@@ -231,6 +252,9 @@ const QuickPicker = () => {
       <GlobalStyle />
       <Panel
         aria-label={t('quickPicker.title')}
+        onFocusCapture={(event) => {
+          focusedControl.current = event.target
+        }}
         onCopy={(event) => {
           // macOS's native Edit → Copy menu can dispatch a clipboard event
           // instead of a keydown. Keep actual text selections copyable.
@@ -257,6 +281,7 @@ const QuickPicker = () => {
             dismiss()
           } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
+            input.current?.focus()
             moveSelection(event.key === 'ArrowDown' ? 1 : -1)
           } else if (event.key === 'Enter' && event.target === input.current) {
             event.preventDefault()
@@ -276,12 +301,17 @@ const QuickPicker = () => {
             role="combobox"
             aria-label={t('quickPicker.search')}
             aria-autocomplete="list"
+            aria-haspopup="grid"
             aria-expanded={Boolean(entries.length)}
-            aria-controls="picker-results"
+            aria-controls={entries.length ? 'picker-results' : undefined}
             aria-activedescendant={entries.length ? `picker-option-${selection}` : undefined}
           />
         </Search>
-        <Results id="picker-results" role="listbox" aria-label={t('quickPicker.accounts')}>
+        <Results
+          id="picker-results"
+          role={entries.length ? 'grid' : undefined}
+          aria-label={entries.length ? t('quickPicker.accounts') : undefined}
+        >
           {snapshot?.locked ? (
             <Empty>
               <LockOutlinedIcon />
@@ -298,24 +328,46 @@ const QuickPicker = () => {
           ) : entries.length === 0 ? (
             <Empty>{t(query ? 'quickPicker.noResults' : 'quickPicker.empty')}</Empty>
           ) : (
-            entries.map((entry, index) => (
-              <Row
-                key={entry.uuid}
-                id={`picker-option-${index}`}
-                role="option"
-                aria-selected={selection === index}
-                aria-disabled={!entry.code}
-                onMouseMove={() => select(index)}
-                onClick={() => void copy(entry)}
-              >
-                <AccountAvatar entry={entry} />
-                <AccountLabel>
-                  <strong>{entry.issuer?.trim() || entry.name}</strong>
-                  <small>{entry.issuer?.trim() ? entry.name : entry.group}</small>
-                </AccountLabel>
-                <Code>{entry.code ? formatCode(entry.code, groupByTwos) : '—'}</Code>
-              </Row>
-            ))
+            entries.map((entry, index) => {
+              const code = entry.code ?? ''
+              const concealed = hideCodes && Boolean(code) && !isRevealed(entry.uuid, code)
+              return (
+                <Row
+                  key={entry.uuid}
+                  id={`picker-option-${index}`}
+                  role="row"
+                  aria-selected={selection === index}
+                  aria-disabled={!entry.code}
+                  onMouseMove={() => select(index)}
+                  onClick={() => void copy(entry)}
+                >
+                  <div role="gridcell">
+                    <AccountAvatar entry={entry} />
+                    <AccountLabel>
+                      <strong>{entry.issuer?.trim() || entry.name}</strong>
+                      <small>{entry.issuer?.trim() ? entry.name : entry.group}</small>
+                    </AccountLabel>
+                    <Code aria-hidden={concealed || undefined}>
+                      {code
+                        ? formatCode(concealed ? '•'.repeat(code.length) : code, groupByTwos)
+                        : '—'}
+                    </Code>
+                    {hideCodes && code && (
+                      <CodeVisibilityButton
+                        name={entry.name}
+                        revealed={!concealed}
+                        tabIndex={selection === index ? 0 : -1}
+                        onToggle={() => {
+                          select(index)
+                          toggleReveal(entry.uuid, code)
+                          input.current?.focus()
+                        }}
+                      />
+                    )}
+                  </div>
+                </Row>
+              )
+            })
           )}
         </Results>
         <Footer>

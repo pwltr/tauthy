@@ -96,7 +96,13 @@
   },
   "codes": {
     "empty": "<add>Add an entry</add>, <import>import a backup</import>, or <sync>connect sync</sync>",
-    "invalid": "Invalid secret"
+    "invalid": "Invalid secret",
+    "filterByGroup": "Filter by group",
+    "allAccounts": "All accounts",
+    "ungrouped": "Ungrouped",
+    "noResults": "No matching accounts",
+    "revealCode": "Reveal code for {{name}}",
+    "concealCode": "Hide code for {{name}}"
   },
   "contextMenu": {
     "copyCode": "Copy Code",
@@ -181,6 +187,8 @@
     },
     "compact": "Compact",
     "grouping": "Group digits in pairs",
+    "hideCodes": "Hide codes",
+    "hideCodesDescription": "Reveal codes one at a time. You can still copy hidden codes.",
     "editGroups": "Edit groups",
     "usage": "Usage",
     "minimize": "Minimize on copy",

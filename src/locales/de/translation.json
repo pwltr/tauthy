@@ -96,7 +96,13 @@
   },
   "codes": {
     "empty": "<add>Konto hinzufügen</add>, <import>Backup importieren</import> oder <sync>Synchronisierung einrichten</sync>",
-    "invalid": "Schlüssel ungültig"
+    "invalid": "Schlüssel ungültig",
+    "filterByGroup": "Nach Gruppe filtern",
+    "allAccounts": "Alle Konten",
+    "ungrouped": "Ohne Gruppe",
+    "noResults": "Keine passenden Konten",
+    "revealCode": "Code für {{name}} anzeigen",
+    "concealCode": "Code für {{name}} ausblenden"
   },
   "contextMenu": {
     "copyCode": "Code kopieren",
@@ -181,6 +187,8 @@
     },
     "compact": "Kompakt",
     "grouping": "Ziffern paarweise gruppieren",
+    "hideCodes": "Codes ausblenden",
+    "hideCodesDescription": "Zeige Codes einzeln an. Ausgeblendete Codes lassen sich weiterhin kopieren.",
     "editGroups": "Gruppen bearbeiten",
     "usage": "Benutzung",
     "minimize": "Nach dem Kopieren minimieren",

@@ -96,7 +96,13 @@
   },
   "codes": {
     "empty": "<add>Añadir entrada</add>, <import>importar una copia de seguridad</import> o <sync>conectar la sincronización</sync>",
-    "invalid": "Secreto incorrecto"
+    "invalid": "Secreto incorrecto",
+    "filterByGroup": "Filtrar por grupo",
+    "allAccounts": "Todas las cuentas",
+    "ungrouped": "Sin grupo",
+    "noResults": "No hay cuentas que coincidan",
+    "revealCode": "Mostrar el código de {{name}}",
+    "concealCode": "Ocultar el código de {{name}}"
   },
   "contextMenu": {
     "copyCode": "Copiar código",
@@ -181,6 +187,8 @@
     },
     "compact": "Compacto",
     "grouping": "Agrupar dígitos en pares",
+    "hideCodes": "Ocultar códigos",
+    "hideCodesDescription": "Muestra los códigos de uno en uno. Puedes copiar los códigos ocultos.",
     "editGroups": "Editar grupos",
     "usage": "Uso",
     "minimize": "Minimizar después de copiar",

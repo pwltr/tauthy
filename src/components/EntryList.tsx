@@ -9,14 +9,19 @@ import { DragDropContext, Droppable, DropResult } from '@hello-pangea/dnd'
 import Box from '@mui/material/Box'
 import MuiList from '@mui/material/List'
 import Grid from '@mui/material/Grid'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 
 import { copyToClipboard, recordEntryUsage, reorderList, sortEntries } from '~/utils'
 import { searchEntries } from '~/utils/search'
+import { useCodePrivacy } from '~/hooks/useCodePrivacy'
 import { AppSettingsContext, ListOptionsContext, SearchContext, SortContext } from '~/context'
 import QRCodeModal from '~/components/modals/QRCode'
 import EntryListItem from './EntryListItem'
 import type { ListEntry } from './Codes'
 const appWindow = getCurrentWebviewWindow()
+const groupFilterValue = (group?: string) => `group:${group?.trim().toLowerCase() ?? ''}`
+const ungrouped = groupFilterValue()
 
 type ListProps = {
   className?: string
@@ -34,6 +39,8 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
   const { minimizeOnCopy } = useContext(AppSettingsContext)
   const { dense } = useContext(ListOptionsContext)
   const [qrEntry, setQrEntry] = useState<ListEntry | null>(null)
+  const [selectedGroup, setSelectedGroup] = useState('')
+  const { hideCodes, isRevealed, toggleReveal } = useCodePrivacy()
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
   const selectedEntryId = useRef<string | null>(null)
   const entriesRef = useRef(entries)
@@ -43,9 +50,27 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
   entriesRef.current = entries
   deleteRef.current = onDelete
 
+  const groups = new Map<string, string>()
+  let hasUngrouped = false
+  for (const { group } of entries) {
+    const label = group?.trim()
+    const value = groupFilterValue(group)
+    if (!label) hasUngrouped = true
+    else if (!groups.has(value)) groups.set(value, label)
+  }
+  const groupFilter =
+    groups.has(selectedGroup) || (groups.size && hasUngrouped && selectedGroup === ungrouped)
+      ? selectedGroup
+      : ''
   const sortedEntries = sortEntries(entries, sortOption, customOrder, entryUsage)
+  const groupedEntries = groupFilter
+    ? sortedEntries.filter(({ group }) => groupFilterValue(group) === groupFilter)
+    : sortedEntries
+  const filteredEntries = searchEntries(groupedEntries, searchTerm)
 
-  const filteredEntries = searchEntries(sortedEntries, searchTerm)
+  useEffect(() => {
+    if (groupFilter !== selectedGroup) setSelectedGroup(groupFilter)
+  }, [groupFilter, selectedGroup])
 
   useEffect(() => {
     const focusFirstRow = (event: KeyboardEvent) => {
@@ -218,7 +243,7 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
   }
 
   const onDragEnd = ({ destination, source }: DropResult) => {
-    if (!destination) return
+    if (!destination || groupFilter || searchTerm) return
 
     const newItems = reorderList(sortedEntries, source.index, destination.index).map((i) => i.uuid)
 
@@ -230,29 +255,70 @@ const EntryList = ({ className, entries, header, onDelete }: ListProps) => {
     <>
       <Box className={className} sx={{ flexGrow: 1, maxWidth: 752 }}>
         {header}
+        {groups.size > 0 && (
+          <Box sx={{ px: 2, pt: 1.5, pb: 0.5 }}>
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label={t('codes.filterByGroup')}
+              value={groupFilter}
+              onChange={(event) => setSelectedGroup(event.target.value)}
+              slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}
+            >
+              <option value="">{t('codes.allAccounts')}</option>
+              {Array.from(groups)
+                .sort(([, left], [, right]) => left.localeCompare(right, i18n.resolvedLanguage))
+                .map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              {hasUngrouped && <option value={ungrouped}>{t('codes.ungrouped')}</option>}
+            </TextField>
+          </Box>
+        )}
+        {entries.length > 0 && filteredEntries.length === 0 && (
+          <Typography role="status" color="text.secondary" align="center" sx={{ py: 2 }}>
+            {t('codes.noResults')}
+          </Typography>
+        )}
         <Grid container spacing={2}>
           <Grid size={{ xs: 12, md: 6 }}>
             <DragDropContext onDragEnd={onDragEnd}>
               <Droppable droppableId="droppable-list">
                 {(provided) => (
                   <MuiList ref={provided.innerRef} dense={dense} {...provided.droppableProps}>
-                    {filteredEntries.map((entry, index) => (
-                      <EntryListItem
-                        key={entry.uuid}
-                        item={entry}
-                        index={index}
-                        isDragDisabled={sortOption !== 'custom' || Boolean(searchTerm)}
-                        setQrEntry={setQrEntry}
-                        onContextMenu={openContextMenu}
-                        setRowRef={(element) => {
-                          rowRefs.current[entry.uuid] = element
-                        }}
-                        moveFocus={(direction) => {
-                          const next = filteredEntries[index + direction]
-                          if (next) rowRefs.current[next.uuid]?.focus()
-                        }}
-                      />
-                    ))}
+                    {filteredEntries.map((entry, index) => {
+                      const code = entry.token
+                      return (
+                        <EntryListItem
+                          key={entry.uuid}
+                          item={entry}
+                          index={index}
+                          isDragDisabled={
+                            sortOption !== 'custom' || Boolean(searchTerm || groupFilter)
+                          }
+                          setQrEntry={setQrEntry}
+                          onContextMenu={openContextMenu}
+                          setRowRef={(element) => {
+                            rowRefs.current[entry.uuid] = element
+                          }}
+                          moveFocus={(direction) => {
+                            const next = filteredEntries[index + direction]
+                            if (next) rowRefs.current[next.uuid]?.focus()
+                          }}
+                          codeVisibility={
+                            hideCodes && code
+                              ? {
+                                  revealed: isRevealed(entry.uuid, code),
+                                  toggle: () => toggleReveal(entry.uuid, code),
+                                }
+                              : undefined
+                          }
+                        />
+                      )
+                    })}
                     {provided.placeholder as string}
                   </MuiList>
                 )}
