@@ -130,6 +130,7 @@ export const parseTauthyBackup = (value: unknown): ImportRow<VaultEntry>[] => {
       value,
       (entry) => {
         if (!validateVaultEntry(entry)) throw Error('importFailed')
+        const { totp } = entry
         return {
           uuid: uniqueId(entry.uuid, ids),
           name: entry.name,
@@ -137,7 +138,9 @@ export const parseTauthyBackup = (value: unknown): ImportRow<VaultEntry>[] => {
           issuer: optionalValue(entry.issuer),
           group: optionalValue(entry.group),
           icon: optionalValue(entry.icon),
-          ...(entry.totp ? customTotp(entry.totp) : {}),
+          ...(totp
+            ? customTotp({ algorithm: totp.algorithm, digits: totp.digits, period: totp.period })
+            : {}),
         }
       },
       getLabel,
