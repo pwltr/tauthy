@@ -103,7 +103,7 @@ export const useQuickPicker = () => {
             }
             setError((previous) => (previous === 'unavailable' ? '' : previous))
             if (!data.locked) {
-              // Use the backend's skew-aware boundary, with a small margin.
+              // Refresh just after the boundary returned by the backend.
               const expiry = data.expiresAtMs ?? Date.now() + 30_000
               schedule(Math.max(1, Math.min(30_000, expiry - Date.now() + 10)))
             }

@@ -69,8 +69,8 @@ describe('code expiration timing', () => {
       { uuid: 'account', name: 'Account', issuer: 'Issuer', secret: 'secret' },
     ])
     mocks.generateTOTPs
-      .mockResolvedValueOnce({ codes: ['111111'], expiresAtMs: 28_000, periodMs: 30_000 })
-      .mockResolvedValueOnce({ codes: ['222222'], expiresAtMs: 58_000, periodMs: 30_000 })
+      .mockResolvedValueOnce({ codes: ['111111'], expiresAtMs: 30_000, periodMs: 30_000 })
+      .mockResolvedValueOnce({ codes: ['222222'], expiresAtMs: 60_000, periodMs: 30_000 })
   })
 
   afterEach(() => vi.useRealTimers())
@@ -89,12 +89,12 @@ describe('code expiration timing', () => {
       .mockReset()
       .mockResolvedValueOnce({
         codes: ['12345678', '222222'],
-        expiresAtMs: 23_000,
+        expiresAtMs: 25_000,
         periodMs: 25_000,
       })
       .mockResolvedValueOnce({
         codes: ['87654321', '222222'],
-        expiresAtMs: 28_000,
+        expiresAtMs: 30_000,
         periodMs: 30_000,
       })
     render(
@@ -104,8 +104,10 @@ describe('code expiration timing', () => {
     )
     await flushPromises()
     expect(screen.getByTestId('progress')).toHaveAttribute('data-period', '25000')
-    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '3000')
-    await act(() => vi.advanceTimersByTimeAsync(3000))
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '5000')
+    await act(() => vi.advanceTimersByTimeAsync(4_999))
+    expect(screen.getByTestId('account-list')).toHaveTextContent('12345678')
+    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(screen.getByTestId('account-list')).toHaveTextContent('87654321')
     expect(screen.getByTestId('progress')).toHaveAttribute('data-period', '30000')
   })
@@ -143,7 +145,7 @@ describe('code expiration timing', () => {
     mocks.getVault.mockResolvedValue([])
     act(() => window.dispatchEvent(new Event(VAULT_DATA_EVENT)))
     await flushPromises()
-    await act(async () => finishCodes({ codes: ['111111'], expiresAtMs: 28_000 }))
+    await act(async () => finishCodes({ codes: ['111111'], expiresAtMs: 30_000 }))
     expect(screen.queryByTestId('account-list')).not.toBeInTheDocument()
   })
 
@@ -157,9 +159,9 @@ describe('code expiration timing', () => {
 
     expect(screen.getByTestId('account-list')).toHaveTextContent('111111')
     expect(screen.getByTestId('account-list')).toContainElement(screen.getByText('backup.reminder'))
-    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '8000')
+    expect(screen.getByTestId('progress')).toHaveAttribute('data-duration', '10000')
 
-    await act(() => vi.advanceTimersByTimeAsync(7_999))
+    await act(() => vi.advanceTimersByTimeAsync(9_999))
     expect(mocks.generateTOTPs).toHaveBeenCalledOnce()
 
     await act(() => vi.advanceTimersByTimeAsync(1))

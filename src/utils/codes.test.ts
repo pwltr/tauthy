@@ -656,20 +656,20 @@ describe('TOTP refresh timing', () => {
   beforeEach(() => invoke.mockReset())
 
   it('uses the backend expiry to schedule the next refresh', () => {
-    expect(getTOTPRefreshDelay(28_000, 20_000)).toBe(8_000)
-    expect(getTOTPRefreshDelay(28_000, 27_999)).toBe(1)
-    expect(getTOTPRefreshDelay(28_000, 28_001)).toBe(1)
+    expect(getTOTPRefreshDelay(30_000, 20_000)).toBe(10_000)
+    expect(getTOTPRefreshDelay(30_000, 29_999)).toBe(1)
+    expect(getTOTPRefreshDelay(30_000, 30_001)).toBe(1)
   })
 
   it('preserves codes and their shared expiry from the backend', async () => {
     const totp = { algorithm: 'SHA512', digits: 8, period: 20 } as const
-    invoke.mockResolvedValue({ codes: ['12345678', null], expiresAtMs: 18_000, periodMs: 20_000 })
+    invoke.mockResolvedValue({ codes: ['12345678', null], expiresAtMs: 20_000, periodMs: 20_000 })
 
     await expect(
       generateTOTPs([{ secret: 'valid', totp }, { secret: 'invalid' }]),
     ).resolves.toEqual({
       codes: ['12345678', null],
-      expiresAtMs: 18_000,
+      expiresAtMs: 20_000,
       periodMs: 20_000,
     })
     expect(invoke).toHaveBeenCalledWith('generate_totps', {
