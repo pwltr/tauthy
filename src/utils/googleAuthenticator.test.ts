@@ -62,7 +62,9 @@ describe('Google Authenticator transfer decoding', () => {
   it('decodes standard TOTP secrets and issuer-prefixed names', () => {
     const part = parseGoogleMigrationUri(uri())
     expect(part).toMatchObject({ batchId: 123, batchSize: 1, batchIndex: 0 })
-    expect(part.accounts).toEqual([{ name: 'alice', issuer: 'Dropbox', secret: 'JBSWY3DP' }])
+    expect(part.accounts).toEqual([
+      { position: 1, entry: { name: 'alice', issuer: 'Dropbox', secret: 'JBSWY3DP' } },
+    ])
     expect(completeGoogleTransfer(addGoogleTransferPart(undefined, part))).toEqual(part.accounts)
   })
 
@@ -80,27 +82,30 @@ describe('Google Authenticator transfer decoding', () => {
 
   it('preserves the algorithm and eight digits in the transfer data', () => {
     const part = parseGoogleMigrationUri(uri([account({ algorithm: 2, digits: 2 })]))
-    expect(part.accounts[0].totp).toEqual({ algorithm: 'SHA256', digits: 8, period: 30 })
+    expect(part.accounts[0]).toMatchObject({
+      entry: { totp: { algorithm: 'SHA256', digits: 8, period: 30 } },
+    })
   })
 
   it.each([{ type: 1 }, { type: 0 }, { algorithm: 4 }, { digits: 3 }])(
-    'rejects unsupported OTP settings without changing them: %j',
+    'reports unsupported OTP settings: %j',
     (settings) => {
-      expect(() => parseGoogleMigrationUri(uri([account(settings)]))).toThrow(
-        'importUnsupportedOtp',
-      )
+      expect(parseGoogleMigrationUri(uri([account(settings)])).accounts).toEqual([
+        { position: 1, reason: 'unsupportedOtp' },
+      ])
     },
   )
 
   it('collects multiple QR codes out of order and ignores an identical rescan', () => {
     const first = parseGoogleMigrationUri(uri([account()], { size: 2, index: 0 }))
-    const second = parseGoogleMigrationUri(
-      uri([[...account(), ...stringField(3, 'Dropbox')]], { size: 2, index: 1 }),
-    )
+    const second = parseGoogleMigrationUri(uri([[255]], { size: 2, index: 1 }))
     const partial = addGoogleTransferPart(undefined, second)
     expect(completeGoogleTransfer(partial)).toBeUndefined()
     expect(addGoogleTransferPart(partial, second).parts.size).toBe(1)
-    expect(completeGoogleTransfer(addGoogleTransferPart(partial, first))).toHaveLength(2)
+    expect(completeGoogleTransfer(addGoogleTransferPart(partial, first))).toMatchObject([
+      { position: 1, entry: { name: 'alice' } },
+      { position: 2, reason: 'invalidEntry' },
+    ])
   })
 
   it('refuses different exports and conflicting repeats of one batch index', () => {
