@@ -254,6 +254,25 @@ describe('quick picker', () => {
     expect(bridge.invoke).toHaveBeenCalledWith('quick_picker_copy', { uuid: 'proton' })
   })
 
+  it.each([
+    ['Command+C', (button: HTMLElement) => fireEvent.keyDown(button, { key: 'c', metaKey: true })],
+    ['a clipboard event', (button: HTMLElement) => fireEvent.copy(button)],
+  ])('copies the account whose Reveal button has focus via %s', async (_label, copy) => {
+    localStorage.setItem('hideCodes', 'true')
+    await open()
+    const reveal = screen.getByRole('button', { name: 'Reveal code for alice@example.com' })
+    reveal.focus()
+    const otherRow = screen.getByText('Proton').closest('[role="row"]')!
+    fireEvent.mouseMove(otherRow)
+
+    expect(reveal).toHaveFocus()
+    expect(otherRow).toHaveAttribute('aria-selected', 'true')
+    expect(copy(reveal)).toBe(false)
+    expect(bridge.invoke.mock.calls.filter(([command]) => command === 'quick_picker_copy')).toEqual(
+      [['quick_picker_copy', { uuid: 'github' }]],
+    )
+  })
+
   it('preserves copying selected search text and leaves other modified shortcuts alone', async () => {
     await open()
     const input = screen.getByRole('combobox') as HTMLInputElement

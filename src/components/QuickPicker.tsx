@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ThemeProvider, createTheme, styled } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
@@ -221,7 +221,7 @@ const QuickPicker = () => {
     changeQuery,
     select,
     moveSelection,
-    canCopySelection,
+    canCopyShortcut,
     copy,
     dismiss,
     openMain,
@@ -246,6 +246,19 @@ const QuickPicker = () => {
     document.documentElement.style.backgroundColor = theme.palette.background.paper
   }, [mode, theme])
 
+  const copyFromShortcut = (event: SyntheticEvent, repeat = false) => {
+    if (event.defaultPrevented) return
+    const focusedRow = document.activeElement?.closest<HTMLElement>('[data-picker-account]')
+    const entry = focusedRow
+      ? entries.find(({ uuid }) => uuid === focusedRow.dataset.pickerAccount)
+      : entries[selection]
+    if (!canCopyShortcut(entry)) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    if (!repeat) void copy(entry)
+  }
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -255,14 +268,7 @@ const QuickPicker = () => {
         onFocusCapture={(event) => {
           focusedControl.current = event.target
         }}
-        onCopy={(event) => {
-          // macOS's native Edit → Copy menu can dispatch a clipboard event
-          // instead of a keydown. Keep actual text selections copyable.
-          if (event.defaultPrevented || !canCopySelection()) return
-          event.preventDefault()
-          event.stopPropagation()
-          void copy(entries[selection])
-        }}
+        onCopy={(event) => copyFromShortcut(event)}
         onKeyDown={(event) => {
           if (event.defaultPrevented) return
           if (
@@ -270,12 +276,9 @@ const QuickPicker = () => {
             !event.ctrlKey &&
             !event.altKey &&
             !event.shiftKey &&
-            event.key.toLowerCase() === 'c' &&
-            canCopySelection()
+            event.key.toLowerCase() === 'c'
           ) {
-            event.preventDefault()
-            event.stopPropagation()
-            if (!event.repeat) void copy(entries[selection])
+            copyFromShortcut(event, event.repeat)
           } else if (event.key === 'Escape') {
             event.preventDefault()
             dismiss()
@@ -336,6 +339,7 @@ const QuickPicker = () => {
                   key={entry.uuid}
                   id={`picker-option-${index}`}
                   role="row"
+                  data-picker-account={entry.uuid}
                   aria-selected={selection === index}
                   aria-disabled={!entry.code}
                   onMouseMove={() => select(index)}
