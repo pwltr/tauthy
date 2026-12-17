@@ -230,12 +230,12 @@ export const useQuickPicker = () => {
   const select = (index: number) => setSelectedId(entries[index]?.uuid ?? null)
   const moveSelection = (direction: number) =>
     select(Math.max(0, Math.min(entries.length - 1, selection + direction)))
-  const canCopySelection = () => {
+  const canCopyShortcut = (entry: QuickPickerEntry | undefined) => {
     const search = input.current
     const selectedText =
       window.getSelection()?.toString() ||
       (search && document.activeElement === search && search.selectionStart !== search.selectionEnd)
-    return active.current && !snapshot?.locked && Boolean(entries[selection]?.code) && !selectedText
+    return active.current && !snapshot?.locked && Boolean(entry?.code) && !selectedText
   }
   const dismiss = () => void invoke('quick_picker_dismiss').catch(console.error)
   const openMain = () => void invoke('quick_picker_open_main').catch(console.error)
@@ -250,7 +250,7 @@ export const useQuickPicker = () => {
     changeQuery,
     select,
     moveSelection,
-    canCopySelection,
+    canCopyShortcut,
     copy,
     dismiss,
     openMain,
