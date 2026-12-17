@@ -4,7 +4,7 @@ Tauthy sync keeps encrypted files in a directory chosen by the user. A separate 
 Nextcloud Desktop, Dropbox, OneDrive, iCloud Drive, or Syncthing is responsible for copying them
 between devices. Tauthy does not receive provider credentials or send data to a provider API.
 
-The local Stronghold snapshot remains authoritative while a device is offline. A missing or
+The local encrypted vault remains authoritative while a device is offline. A missing or
 temporarily unavailable sync location never prevents a local vault edit.
 
 ## Encrypted envelope
@@ -20,7 +20,7 @@ iterations, and one lane. Key wrapping uses the associated data `tauthy-sync-key
 encryption uses `tauthy-sync-payload:v1`.
 
 The recovery password is needed only to unwrap the sync key when creating or joining the sync.
-Afterward, the sync key and selected path are stored inside the device's local Stronghold vault.
+Afterward, the sync key and selected path are stored inside the device's local encrypted vault.
 Routine synchronization therefore neither retains the password nor repeats Argon2.
 
 Each write uses a fresh XChaCha20 nonce and a temporary sibling file that atomically replaces

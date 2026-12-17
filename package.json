@@ -1,6 +1,6 @@
 {
   "name": "tauthy",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "resolutions": {
     "node-gyp/tar": "8.1.2",
